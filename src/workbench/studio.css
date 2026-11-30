@@ -187,7 +187,7 @@
 .mxs-qa summary { cursor: pointer; font-weight: 600; }
 .mxs-qa p { margin: 6px 0 0; color: var(--mxs-muted); max-width: 65ch; }
 
-@media (max-width: 1100px) {
+@media (max-width: 700px) {
   .mxs-top { grid-template-columns: auto 1fr; grid-template-rows: auto auto; height: auto; padding: 6px 10px; }
   .mxs { grid-template-rows: auto minmax(0, 1fr); }
   .mxs-steps { grid-column: 1 / -1; grid-row: 2; }
@@ -380,7 +380,7 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
 .mxs-wrap { flex-wrap: wrap; }
 
 /* ── narrow screens: these come after the UI-scale rules above so they win */
-@media (max-width: 1100px) {
+@media (max-width: 700px) {
   .mxs-body, .mxs-body.mxs-paged { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 55vh auto; overflow-y: auto; overflow-x: hidden; }
   .mxs-body.mxs-paged { grid-template-rows: auto minmax(0, 1fr); }
   .mxs-rail { overflow-x: auto; }
@@ -403,4 +403,12 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
   .mxs-top .mxs-right { flex: 0 0 auto; margin-left: auto; }
   .mxs-name { width: auto; flex: 1 1 90px; min-width: 70px; }
 }
-@media (max-width: 1100px) { .mxs { grid-template-rows: auto minmax(0, 1fr); } }
+@media (max-width: 700px) { .mxs { grid-template-rows: auto minmax(0, 1fr); } }
+/* tablets and small laptops keep the desktop arrangement: models on the left, settings on the right */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .mxs-body { grid-template-columns: calc(56px * var(--mxs-ui)) auto minmax(0, 1fr) clamp(250px, 34vw, 320px); }
+  .mxs-body.mxs-paged { grid-template-columns: calc(56px * var(--mxs-ui)) minmax(0, 1fr); }
+  .mxs-strip-design { width: 76px; }
+  .mxs-name { width: 130px; }
+  .mxs-est { display: none; }
+}

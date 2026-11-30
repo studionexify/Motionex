@@ -109,6 +109,7 @@ export class StudioView {
     const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(300, -500, 400); this.scene.add(key);
     this.scene.add(this.grid);
     this.camera.up.set(0, 0, 1);
+    const touch = () => { this.touched = true; }; this.canvas.addEventListener('pointerdown', touch); this.canvas.addEventListener('wheel', touch, { passive: true });
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host);
     this.resize();
   }
@@ -118,6 +119,7 @@ export class StudioView {
   private resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return;
     this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    if (!this.touched && this.height) this.fit();   // reframe while the layout settles, until the user moves the camera
     this.draw();
   }
   draw() { cancelAnimationFrame(this.pending); this.pending = requestAnimationFrame(() => this.renderer.render(this.scene, this.camera)); }
@@ -337,9 +339,10 @@ export class StudioView {
   }
 
   /** Standard view: front-left three-quarter view from a little above, whole piece in frame. */
-  private fitDist() { const h = this.height, r = this.gridSize / 2; return Math.max(h * 1.15, r * 2.3) / Math.tan((this.camera.fov * Math.PI) / 360) * 0.62; }
+  private fitDist() { const h = this.height, r = this.gridSize / 2, t = Math.tan((this.camera.fov * Math.PI) / 360), byHeight = Math.max(h * 1.15, r * 2.3) / t * 0.62, byWidth = (r * 2.3) / (t * Math.min(1, this.camera.aspect)) * 0.62; return Math.max(byHeight, byWidth); }
   centerX = 0;
   private lastFamily = '';
+  private touched = false;
   fit() { this.controls.set(new THREE.Vector3(this.centerX, 0, this.height * 0.5), this.centerX ? this.gridSize * 1.5 : this.fitDist(), -60, this.centerX ? 40 : 25); }
   home() { this.controls.target.set(this.centerX, 0, this.height * 0.5); this.controls.dist = this.centerX ? this.gridSize * 1.5 : this.fitDist(); this.controls.look(-60, 25); }
 
