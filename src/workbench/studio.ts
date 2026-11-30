@@ -516,7 +516,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   // Progressive disclosure: every section folds; only the essentials start open; your choice is remembered.
   const OPEN_KEY = 'motionex.open.v1';
   const openState: Record<string, boolean> = (() => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}'); } catch { return {}; } })();
-  const OPEN_DEFAULT = new Set(['Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
+  const OPEN_DEFAULT = new Set(['Export', 'Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
   const group = (title: string, ...kids: (HTMLElement | null)[]) => {
     const key = title.split(' · ')[0];
     const d = h('details', { class: 'mxs-group' }) as HTMLDetailsElement;
