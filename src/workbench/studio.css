@@ -378,3 +378,29 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
 .mxs-region.off { opacity: .55; }
 .mxs-region-h { display: flex; align-items: center; gap: 6px; }
 .mxs-wrap { flex-wrap: wrap; }
+
+/* ── narrow screens: these come after the UI-scale rules above so they win */
+@media (max-width: 1100px) {
+  .mxs-body, .mxs-body.mxs-paged { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 55vh auto; overflow-y: auto; overflow-x: hidden; }
+  .mxs-body.mxs-paged { grid-template-rows: auto minmax(0, 1fr); }
+  .mxs-rail { overflow-x: auto; }
+  .mxs-strip-design { overflow-x: auto; }
+  .mxs-stage { min-height: 320px; }
+  .mxs-top { zoom: 1; }
+  .mxs-panel { max-width: 100%; box-sizing: border-box; }
+}
+@media (max-width: 520px) {
+  .mxs-top { padding: 6px 8px; gap: 6px; }
+  .mxs-name { min-width: 0; max-width: 100%; }
+  .mxs-chips-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mxs-body { grid-template-rows: auto auto minmax(300px, 70vw) auto; }
+  .mxs-stage { min-height: 300px; }
+}
+@media (max-width: 700px) {
+  .mxs-top { display: flex; flex-wrap: wrap; row-gap: 4px; height: auto; }
+  .mxs-top .mxs-grow { display: none; }
+  .mxs-top .mxs-tgroup { flex: 1 1 auto; }
+  .mxs-top .mxs-right { flex: 0 0 auto; margin-left: auto; }
+  .mxs-name { width: auto; flex: 1 1 90px; min-width: 70px; }
+}
+@media (max-width: 1100px) { .mxs { grid-template-rows: auto minmax(0, 1fr); } }
