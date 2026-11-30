@@ -60,23 +60,34 @@ export interface BuiltMesh {
   triangles: number;
 }
 
-/** Coaster set: the case (if on) with one plate beside it in the view; every plate laid out for export. */
-function buildCoaster(d: Design, q: MeshQuality): BuiltMesh {
+export interface CoasterPart { name: string; pos: Float32Array; idx: Uint32Array }
+/** Coaster set as separate parts (case floor + wall, then each plate laid out beside it). */
+function coasterParts(d: Design, q: MeshQuality): CoasterPart[] {
   const c = d.coaster!;
   const step = q === 'quick' ? 1.2 : q === 'view' ? 0.6 : 0.22;   // contours are cut exactly at any step
-  const parts: { pos: number[]; idx: number[]; dx: number; dy: number }[] = [];
+  const parts: { name: string; pos: number[]; idx: number[]; dx: number; dy: number }[] = [];
   const plate = plateMesh(d, step), R = c.diameter / 2, Rc = R + c.gap + c.wall;
-  if (c.caseOn) for (const m of caseMesh(d, step)) parts.push({ ...m, dx: 0, dy: 0 });
+  if (c.caseOn) caseMesh(d, step).forEach((m, k) => parts.push({ ...m, name: k ? 'case-wall' : 'case-floor', dx: 0, dy: 0 }));
   const startX = c.caseOn ? Rc + R + 12 : 0;
   const n = q === 'export' ? c.count : 1, perRow = Math.max(1, Math.ceil(Math.sqrt(n)));
-  for (let k = 0; k < n; k++) parts.push({ ...plate, dx: startX + (k % perRow) * (2 * R + 8), dy: Math.floor(k / perRow) * (2 * R + 8) });
+  for (let k = 0; k < n; k++) parts.push({ ...plate, name: `plate-${k + 1}`, dx: startX + (k % perRow) * (2 * R + 8), dy: Math.floor(k / perRow) * (2 * R + 8) });
+  return parts.map((p) => {
+    const pos = new Float32Array(p.pos.length);
+    for (let k = 0; k < p.pos.length; k += 3) { pos[k] = p.pos[k] + p.dx; pos[k + 1] = p.pos[k + 1] + p.dy; pos[k + 2] = p.pos[k + 2]; }
+    return { name: p.name, pos, idx: Uint32Array.from(p.idx) };
+  });
+}
+
+/** Coaster set: the case (if on) with one plate beside it in the view; every plate laid out for export. */
+function buildCoaster(d: Design, q: MeshQuality): BuiltMesh {
+  const parts = coasterParts(d, q);
   let nv = 0, ni = 0; for (const p of parts) { nv += p.pos.length / 3; ni += p.idx.length; }
   const pos = new Float32Array(nv * 3), idx = new Uint32Array(ni);
   let ov = 0, oi = 0;
   for (const p of parts) {
-    const v0 = ov;
-    for (let k = 0; k < p.pos.length; k += 3) { pos[ov * 3] = p.pos[k] + p.dx; pos[ov * 3 + 1] = p.pos[k + 1] + p.dy; pos[ov * 3 + 2] = p.pos[k + 2]; ov++; }
-    for (const i of p.idx) idx[oi++] = i + v0;
+    pos.set(p.pos, ov * 3);
+    for (const i of p.idx) idx[oi++] = i + ov;
+    ov += p.pos.length / 3;
   }
   const { position, normal } = creasedNormals(pos, idx, Math.cos((25 * Math.PI) / 180));
   return { position, normal, src: new Uint32Array(idx.length), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: idx.length / 3 };
@@ -204,4 +215,20 @@ function creasedNormals(pos: Float32Array, idx: Uint32Array, cosCrease: number) 
     }
   }
   return { position, normal };
+}
+
+/** What an export writes: one or more named solids as triangle soup (9 floats per triangle), in mm, z up. */
+export interface ExportSolid { name: string; soup: Float32Array }
+/** The piece split into its printable solids (a coaster set gives the case and every plate). */
+export type ExportScope = 'all' | 'plate' | 'case';
+export function exportSolids(d: Design, scope: ExportScope = 'all'): ExportSolid[] {
+  if (d.family === 'coaster' && d.coaster) {
+    const keep = (n: string) => scope === 'all' || (scope === 'case' ? n.startsWith('case') : n === 'plate-1');
+    return coasterParts(d, 'export').filter((p) => keep(p.name)).map((p) => {
+      const soup = new Float32Array(p.idx.length * 3);
+      for (let k = 0; k < p.idx.length; k++) { const v = p.idx[k] * 3; soup[k * 3] = p.pos[v]; soup[k * 3 + 1] = p.pos[v + 1]; soup[k * 3 + 2] = p.pos[v + 2]; }
+      return { name: p.name, soup };
+    });
+  }
+  return [{ name: isStandPart(d) ? 'stand' : (d.name || 'piece'), soup: buildMesh(d, 'export').position }];
 }

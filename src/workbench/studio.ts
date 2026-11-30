@@ -16,6 +16,8 @@ import { compensate, physicsFor, simulate, type Physics, type PrintSim } from '.
 import { BUILDS, bulbsFor, defaultFitting, fitOpening, fittingOf, fittingWarnings, holeDia, isLamp, isStandPart, requiredFlip, SEATS, SEAT_HOLDERS, seatNeed, seatOf, minInner, type SeatKind, type StandKind } from './fitting';
 import { applyStand, BALLAST_DEPTH, BALLAST_FILL, buildStand, partSize, STANDS } from './stand';
 import { holderById } from '../plugins/lumonex/catalog';
+import { FORMATS, type ModelFormat } from '../io/modelexport';
+import type { ExportScope } from './meshbuild';
 
 // ───────── host (printer connections; only the desktop app provides one)
 export interface PrinterLink { id: string; name: string; state: string; progress?: number; detail?: string; bed?: [number, number, number]; machine?: string; kind?: string; address?: string }
@@ -43,6 +45,8 @@ export interface StudioHost {
 }
 /** save: hand a finished file to the host (e.g. the artifact viewer's downloads); rejects if the viewer declines. */
 export interface StudioOptions {
+  /** 'modeller': design and export 3D models only (STL, 3MF, OBJ, PLY, AMF): no motions, slicing or printers. */
+  mode?: 'studio' | 'modeller';
   host?: StudioHost; download?: boolean; save?: (name: string, data: Uint8Array) => Promise<void>;
   /** Slice in a Web Worker (web app). */
   worker?: () => Worker;
@@ -62,10 +66,10 @@ interface State {
   motionTab: 'body' | 'layers'; rules: Rule[]; activeRule: string | null; tool: Tool; brushR: number; erase: boolean;
   physics: Physics; pathStyle: PathStyle; colorBy: ColorBy; libOpen: Record<string, boolean>;
   printer: { kind: 'profile' | 'device'; id: string; nozzle: number } | null;
-  color: string; theme: 'light' | 'dark' | null;
+  color: string; theme: 'light' | 'dark' | null; fmt: ModelFormat; scope: ExportScope;
   rail: 'studio' | 'library' | 'printers' | 'help';
 }
-const KEY = 'motionex.studio.v2', LIB = 'motionex.library.v1';
+const KEY_STUDIO = 'motionex.studio.v2', LIB_STUDIO = 'motionex.library.v1';
 const ls = { get<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? { ...d as object, ...JSON.parse(v) } as T : d; } catch { return d; } }, set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } } };
 const lsArr = <T,>(k: string): T[] => { try { return JSON.parse(localStorage.getItem(k) ?? '[]'); } catch { return []; } };
 
@@ -108,11 +112,12 @@ const MODES: [LayerMode, string][] = [['steady', 'Keep going'], ['alternate', 'S
 const WAVES: [WaveShape, string][] = [['sine', 'Smooth'], ['rounded', 'Rounded'], ['triangle', 'Zigzag'], ['square', 'Jump'], ['ramp', 'Ramp']];
 
 export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => void {
-  const host = opts.host, canDownload = opts.download !== false;
+  const host = opts.host, canDownload = opts.download !== false, M = opts.mode === 'modeller';
+  const KEY = M ? 'modeller.state.v1' : KEY_STUDIO, LIB = M ? 'modeller.library.v1' : LIB_STUDIO;
   const saved = ls.get<Partial<State>>(KEY, {});
   const S: State = {
     step: 'design', designTab: 'shape', design: saved.design ?? defaultDesign('vase'), zones: saved.zones ?? [], activeZone: null,
-    slice: { ...DEFAULT_SLICE, ...saved.slice }, printer: saved.printer ?? null, color: saved.color ?? '#ece6dc', theme: saved.theme ?? null, rail: 'studio',
+    slice: { ...DEFAULT_SLICE, ...saved.slice }, printer: saved.printer ?? null, fmt: saved.fmt ?? '3mf', scope: saved.scope ?? 'all', color: saved.color ?? '#ece6dc', theme: saved.theme ?? null, rail: 'studio',
     motionTab: saved.motionTab ?? 'body', rules: saved.rules ?? [], activeRule: null, tool: 'orbit', brushR: 6, erase: false,
     physics: { ...physicsFor(saved.slice?.printer ?? DEFAULT_SLICE.printer), ...saved.physics }, pathStyle: saved.pathStyle ?? 'ribbons', colorBy: saved.colorBy ?? 'feature', libOpen: saved.libOpen ?? {},
   };
@@ -126,7 +131,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   S.activeZone = S.zones[0]?.id ?? null;
   let result: GenResult | null = null, sim: PrintSim | null = null, stale = true, showModel = true, showToolpath = false;
   const brushOf = (id: string): MotionBrush | undefined => PRESETS.find((b) => b.id === id);
-  const persist = () => ls.set(KEY, { design: S.design, zones: S.zones, rules: S.rules, slice: S.slice, printer: S.printer, color: S.color, theme: S.theme, motionTab: S.motionTab, physics: S.physics, pathStyle: S.pathStyle, colorBy: S.colorBy, libOpen: S.libOpen });
+  const persist = () => ls.set(KEY, { fmt: S.fmt, scope: S.scope, design: S.design, zones: S.zones, rules: S.rules, slice: S.slice, printer: S.printer, color: S.color, theme: S.theme, motionTab: S.motionTab, physics: S.physics, pathStyle: S.pathStyle, colorBy: S.colorBy, libOpen: S.libOpen });
 
   // undo / redo over design + zones
   const past: string[] = [], future: string[] = []; let lastSnap = JSON.stringify([S.design, S.zones, S.rules]), snapTimer = 0;
@@ -145,7 +150,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const saveB = h('button', { class: 'mxs-ib', title: 'Save to library', 'aria-label': 'Save' }, icon('save'));
   const surpriseB = h('button', { class: 'mxs-ib', title: 'Surprise me: a random design', 'aria-label': 'Surprise me' }, icon('spark'));
   const themeB = h('button', { class: 'mxs-ib', title: 'Light / dark', 'aria-label': 'Toggle theme' }, icon('moon'));
-  const exportB = h('button', { class: 'mxs-btn mxs-wide' }, icon('export'), 'Export model (STL)');
+  const exportB = h('button', { class: M ? 'mxs-btn mxs-accent mxs-wide' : 'mxs-btn mxs-wide' }, icon('export'), M ? 'Download' : 'Export model (STL)');
   const printerSel = h('select', { class: 'mxs-printer', id: 'mxs-printer', 'aria-label': 'Printer' }) as HTMLSelectElement;
   const printerBox = h('label', { class: 'mxs-printer-box', for: 'mxs-printer' }, icon('printer'), printerSel);
   const steps = h('div', { class: 'mxs-steps', role: 'tablist' });
@@ -172,11 +177,12 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const closeSettings = (e: MouseEvent) => { if (!settingsPop.hidden && !settingsPop.contains(e.target as Node) && e.target !== settingsB) settingsPop.hidden = true; };
   document.addEventListener('mousedown', closeSettings);
   applyScale();
+  const topExport = h('button', { class: 'mxs-btn mxs-accent', title: 'Download the model in the chosen format' }, icon('export', 16), 'Export');
   const top = h('header', { class: 'mxs-top' },
-    h('div', { class: 'mxs-brand' }, h('b', {}, 'Motionex'), h('small', {}, 'Studio'), h('span', { class: 'mxs-popwrap' }, settingsB, settingsPop)),
+    h('div', { class: 'mxs-brand' }, h('b', {}, 'Motionex'), h('small', {}, M ? 'Modeller' : 'Studio'), h('span', { class: 'mxs-popwrap' }, settingsB, settingsPop)),
     h('div', { class: 'mxs-tgroup' }, undoB, redoB, nameIn, saveB),
-    steps,
-    h('div', { class: 'mxs-tgroup mxs-right' }, surpriseB, printerBox, sliceTopB, themeB));
+    M ? h('div', { class: 'mxs-grow' }) : steps,
+    h('div', { class: 'mxs-tgroup mxs-right' }, surpriseB, M ? null : printerBox, M ? null : sliceTopB, M ? topExport : null, themeB));
 
   // ───────── rail + strip + centre + right
   const rail = h('nav', { class: 'mxs-rail' });
@@ -234,6 +240,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const printerKey = () => (S.printer ? `${S.printer.kind}:${S.printer.id}:${S.printer.nozzle}` : '');
   printerSel.onchange = () => { if (printerSel.value === '__manage') { printerSel.value = printerKey(); openPrinters(); return; } choosePrinter(printerSel.value); };
   const renderPrinterSel = () => {
+    if (M) return;
     const { devs, profiles } = printerList();
     printerSel.innerHTML = '';
     printerSel.append(h('option', { value: '', disabled: true }, 'Select printer & nozzle…'));
@@ -244,6 +251,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     printerBox.classList.toggle('mxs-need', !S.printer);
   };
   const renderGate = () => {
+    if (M) { gate.hidden = true; return; }
     gate.hidden = !!S.printer;
     root.classList.toggle('mxs-locked', !S.printer);
     if (S.printer) return;
@@ -362,11 +370,14 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   surpriseB.onclick = () => { const name = S.design.name; S.design = surprise(S.design.family); S.design.name = name; changed(true); renderAll(); };
   themeB.onclick = () => { const dark = !(root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)); S.theme = dark ? 'dark' : 'light'; root.dataset.theme = S.theme; persist(); view.setTheme(dark); };
   exportB.onclick = () => {
-    exportB.disabled = true; const label = exportB.lastChild!.textContent; exportB.lastChild!.textContent = 'Preparing STL…';
-    void view.exportStl(JSON.parse(JSON.stringify(S.design))).then((stl) => saveOut(exportB, `${fileBase()}.stl`, new Uint8Array(stl)))
-      .catch((e) => flash(exportB, `STL failed: ${String((e as Error).message)}`))
+    exportB.disabled = true; const label = exportB.lastChild!.textContent; exportB.lastChild!.textContent = M ? 'Preparing…' : 'Preparing STL…';
+    const work = M
+      ? view.exportFile(JSON.parse(JSON.stringify(S.design)), S.fmt, fileBase(), S.design.family === 'coaster' ? S.scope : 'all').then((f) => saveOut(exportB, f.name, f.data))
+      : view.exportStl(JSON.parse(JSON.stringify(S.design))).then((stl) => saveOut(exportB, `${fileBase()}.stl`, new Uint8Array(stl)));
+    void work.catch((e) => flash(exportB, `Export failed: ${String((e as Error).message)}`))
       .finally(() => { exportB.disabled = false; if (exportB.lastChild) exportB.lastChild.textContent = label; });
   };
+  topExport.onclick = () => { S.rail = 'studio'; renderAll(); right.scrollTo?.({ top: right.scrollHeight, behavior: 'smooth' }); exportB.focus(); };
   const fileBase = () => slug(S.design.name) + (isStandPart(S.design) ? '-stand' : '');
   nameIn.oninput = () => { S.design.name = nameIn.value || 'Untitled piece'; persist(); };
   const onKey = (e: KeyboardEvent) => {
@@ -378,11 +389,12 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function updateTop() {
     undoB.disabled = !past.length; redoB.disabled = !future.length;
     if (document.activeElement !== nameIn) nameIn.value = S.design.name;
-    if (!steps.childElementCount) for (const [id, label, ic] of [['design', 'Design', 'design'], ['motion', 'Motion', 'motion']] as const) {
+    if (!M && !steps.childElementCount) for (const [id, label, ic] of [['design', 'Design', 'design'], ['motion', 'Motion', 'motion']] as const) {
       const b = h('button', { role: 'tab', class: 'mxs-step', 'data-step': id }, icon(ic, 16), h('span', {}, label), h('i', { class: 'mxs-dot', title: 'Changed since last slice', hidden: true }));
       b.onclick = () => { S.step = id; S.rail = 'studio'; renderAll(); };
       steps.append(b);
     }
+    if (M) { surpriseB.hidden = false; return; }
     sliceTopB.classList.toggle('on', S.step === 'slice');
     sliceTopB.classList.toggle('mxs-stale-dot', !!(result && stale));
     for (const b of steps.querySelectorAll<HTMLButtonElement>('.mxs-step')) {
@@ -396,7 +408,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function renderRail() {
     rail.innerHTML = '';
     const item = (id: State['rail'], ic: string, label: string) => { const b = h('button', { class: `mxs-rail-i${S.rail === id ? ' on' : ''}` }, icon(ic, 17), h('span', {}, label)); b.onclick = () => { S.rail = id; renderAll(); }; return b; };
-    rail.append(item('studio', 'studio', 'Studio'), item('library', 'library', 'Library'), item('printers', 'printer', 'Printers'), h('div', { class: 'mxs-grow' }), item('help', 'help', 'Help'));
+    rail.append(item('studio', 'studio', M ? 'Modeller' : 'Studio'), item('library', 'library', 'Library'), ...(M ? [] : [item('printers', 'printer', 'Printers')]), h('div', { class: 'mxs-grow' }), item('help', 'help', 'Help'));
   }
 
   // ───────── left strip: families (design) / motion library (motion) / layers summary (slice)
@@ -481,7 +493,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function renderPanel() {
     right.innerHTML = '';
     right.append(h('div', { class: 'mxs-ptitle' }, 'Properties'));
-    if (S.step === 'design') designPanel();
+    if (M) { designPanel(); right.append(exportGroup()); }
+    else if (S.step === 'design') designPanel();
     else if (S.step === 'motion') motionPanel();
     else slicePanel();
   }
@@ -708,6 +721,19 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       for (const col of ['#ece6dc', '#f7f7f4', '#d8b48a', '#c96f4a', '#8aa58f', '#6b7fa8', '#2e3138', '#e7c9cf']) { const b = h('button', { class: 'mxs-sw', style: `background:${col}`, 'aria-label': col }); b.onclick = () => { S.color = col; c.value = col; persist(); view.setDesign(S.design, S.color); }; sw.append(b); }
       right.append(group('Render', row('Colour', c), sw));
     }
+  }
+  /** Modeller: file format, what to include, and the download. */
+  function exportGroup() {
+    const d = D(), coaster = d.family === 'coaster' && !!d.coaster;
+    const fmts = h('div', { class: 'mxs-chips mxs-chips-3' });
+    for (const f of FORMATS) { const b = h('button', { class: `mxs-chip${S.fmt === f.id ? ' on' : ''}`, title: f.hint }, h('span', {}, f.label)); b.onclick = () => { S.fmt = f.id; persist(); renderPanel(); }; fmts.append(b); }
+    const parts = coaster ? select<ExportScope>([['all', d.coaster!.caseOn ? `Whole set (case + ${d.coaster!.count} plates)` : `All ${d.coaster!.count} plates`], ['plate', 'One plate'], ...(d.coaster!.caseOn ? [['case', 'Case only'] as [ExportScope, string]] : [])], () => (d.coaster!.caseOn || S.scope !== 'case' ? S.scope : 'all'), (v) => { S.scope = v; persist(); }) : null;
+    const fmt = FORMATS.find((f) => f.id === S.fmt)!;
+    return group('Export', fmts, h('p', { class: 'mxs-hint mxs-keep' }, fmt.hint),
+      parts ? row('Include', parts, S.fmt === '3mf' || S.fmt === 'obj' || S.fmt === 'amf' ? 'Each part is its own object in the file.' : 'STL and PLY put every part in one mesh.') : null,
+      isStandPart(d) ? h('p', { class: 'mxs-hint mxs-keep' }, 'Exporting the stand. Switch to the shade under Lamp fitting to export that.') : null,
+      exportB,
+      h('p', { class: 'mxs-hint mxs-keep' }, 'Millimetres, z up, the piece standing on z = 0. Built at full quality, so big reliefs can take a few seconds.'));
   }
   const btn = (label: string, fn: () => void, on = false) => { const b = h('button', { class: `mxs-btn mxs-sm${on ? ' on' : ''}` }, label); b.onclick = fn; return b; };
   const ibtn = (ic: string, label: string, fn: () => void) => { const b = h('button', { class: 'mxs-ib', title: label, 'aria-label': label }, icon(ic, 14)); b.onclick = fn; return b; };
@@ -1209,7 +1235,13 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       if (setup && setup.bridge.state === 'ready') page.append(addPrinterForm(setup));
       else if (!setup) { const m = h('button', { class: 'mxs-btn' }, icon('plus', 13), 'Add or manage printers…'); m.onclick = () => host.manage(); page.append(m); }
     } else if (S.rail === 'help') {
-      const qa: [string, string][] = [
+      const qa: [string, string][] = M ? [
+        ['What is the Modeller?', 'The product generator of Motionex without the printing side. Pick a family (vase, pendant, table shade, bowl, coasters), shape it, give it a relief, and download the model. It makes 3D models only: no toolpaths, motions or G-code.'],
+        ['Which formats?', '3MF (millimetres, one object per part), STL binary or text, OBJ, PLY and AMF. Every file is built at full quality when you press Download.'],
+        ['Coasters', 'Make a case and N plates. In 3MF, OBJ and AMF each plate and the case are separate objects; in STL and PLY they are one mesh. You can also export one plate or only the case.'],
+        ['Lamps', 'Pendants and table shades get a holder seat sized for real lamp holders and bulbs. A table shade also has a stand: switch Part to Stand under Lamp fitting and export it as its own file.'],
+        ['Mouse', 'Left drag orbits, right drag pans, wheel zooms. Ctrl+Z / Ctrl+Shift+Z undo and redo. Your work and library are kept in this browser.'],
+      ] : [
         ['How does Motionex work?', 'Pick your printer, shape a piece in Design, add motions to bands of layers in Motion, then press Slice. The G-code is written only when you slice.'],
         ['What is a motion zone?', 'A band of layers (from / to height) with one motion from the library, its size, spacing, phase and how layers stack. Zones let a piece change motion as it grows.'],
         ['What does layer stacking do?', 'It shifts each layer’s motion against the one below: Twist climbs round the piece, Bricks offsets every few layers, Wavy snakes, Diamonds crosses both ways, Bands switches the motion on and off.'],
@@ -1224,6 +1256,14 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   // ───────── estimate + view bar + layer bar
   let estOpen = false;
   function renderEstimate() {
+    if (M) {
+      estCard.innerHTML = ''; estCard.classList.add('open'); estOpen = true;
+      const d = S.design, e = estimate(d, S.slice.lineWidth, S.slice.layerHeight, S.slice.speed), sz = partSize(d);
+      const w = isStandPart(d) ? [] : fittingWarnings(d);
+      const dims = d.family === 'coaster' && d.coaster ? `${d.coaster.diameter} × ${d.coaster.diameter} × ${d.coaster.thickness} mm plate` : `${sz.diameter.toFixed(0)} Ø × ${sz.height.toFixed(0)} mm`;
+      addKids(estCard, h('div', { class: 'mxs-est-h' }, 'Model'), h('div', { class: 'mxs-metrics' }, ...([['Size', dims], ['Material', `≈ ${e.grams.toFixed(0)} g`]] as [string, string][]).map(([k, v]) => h('span', {}, h('small', {}, k), h('b', {}, v)))), ...w.map((t) => h('div', { class: 'mxs-est-w' }, t)));
+      return;
+    }
     const e = estimate(S.design, S.slice.lineWidth, S.slice.layerHeight, S.slice.speed);
     estCard.innerHTML = '';
     estCard.classList.toggle('open', estOpen);
@@ -1302,7 +1342,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     body.classList.toggle('mxs-paged', !onStudio);
     if (onStudio) syncPath();
     renderTools(); paintRules();
-    if (onStudio) { renderPanel(); renderEstimate(); renderViewBar(); (stage.querySelector('.mxs-crumb') as HTMLElement).textContent = `Motionex · ${S.step === 'design' ? 'Design' : S.step === 'motion' ? 'Motion' : 'Slice'} · ${FAMILIES.find((f) => f.id === S.design.family)?.name}${isStandPart(S.design) ? ' · Stand' : ''}`; }
+    if (onStudio) { renderPanel(); renderEstimate(); renderViewBar(); (stage.querySelector('.mxs-crumb') as HTMLElement).textContent = `${M ? 'Modeller' : 'Motionex'} · ${S.step === 'design' ? 'Design' : S.step === 'motion' ? 'Motion' : 'Slice'} · ${FAMILIES.find((f) => f.id === S.design.family)?.name}${isStandPart(S.design) ? ' · Stand' : ''}`; }
     else renderPage();
   }
 

@@ -19,7 +19,9 @@
     "build:bridge": "esbuild bridge/main.ts --bundle --platform=node --target=node18 --format=cjs --outfile=dist-bridge/motionex-bridge.cjs",
     "build:web": "npm run build:bridge && vite build -c vite.web.config.ts && cp dist-bridge/motionex-bridge.cjs dist-web/motionex-bridge.cjs",
     "dev:web": "vite -c vite.web.config.ts",
-    "bridge": "npm run build:bridge && node dist-bridge/motionex-bridge.cjs"
+    "bridge": "npm run build:bridge && node dist-bridge/motionex-bridge.cjs",
+    "build:modeller": "vite build -c vite.modeller.config.ts && node scripts/inline-modeller.mjs",
+    "dev:modeller": "vite -c vite.modeller.config.ts"
   },
   "build": {
     "appId": "com.motionex.app",

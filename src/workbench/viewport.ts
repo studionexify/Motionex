@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
-import { buildMesh, meshToStl, type BuiltMesh } from './meshbuild';
+import { buildMesh, exportSolids, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
+import { writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
 import { ghosts } from './fitting';
 import { partSize } from './stand';
 import type { GenResult } from './generator';
@@ -226,6 +227,16 @@ export class StudioView {
     if (!this.meshWorker) return Promise.resolve(meshToStl(buildMesh(d, 'export')));
     const w = this.meshWorker(), id = -1;
     return new Promise((ok, no) => { w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.stl); else no(new Error(e.data.error)); }; w.postMessage({ id, kind: 'stl', design: JSON.parse(JSON.stringify(d)) }); });
+  }
+  /** Model file (STL, 3MF, OBJ, PLY, AMF) at export quality (in the background when possible). */
+  exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all'): Promise<ExportFile> {
+    if (!this.meshWorker) return writeModel(exportSolids(d, scope), format, base);
+    const w = this.meshWorker();
+    return new Promise((ok, no) => {
+      w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.file); else no(new Error(e.data.error)); };
+      w.onerror = (e) => { w.terminate(); no(new Error(e.message || 'Export failed')); };
+      w.postMessage({ id: -1, kind: 'file', design: JSON.parse(JSON.stringify(d)), format, base, scope });
+    });
   }
   private applyMesh(m: BuiltMesh) {
     this.built = m;
