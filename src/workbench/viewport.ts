@@ -7,7 +7,9 @@ import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
+import { isCadFormat, writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
+import { writeStep } from '../io/step';
+import { cadSolids } from './cadbuild';
 import { ghosts, isStandPart } from './fitting';
 import { partSize } from './stand';
 import type { GenResult } from './generator';
@@ -234,7 +236,7 @@ export class StudioView {
   }
   /** Model file (STL, 3MF, OBJ, PLY, AMF) at export quality (in the background when possible). */
   exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all'): Promise<ExportFile> {
-    if (!this.meshWorker) return writeModel(exportSolids(d, scope), format, base, d.paint ? { palette: d.paint.palette } : undefined);
+    if (!this.meshWorker) return isCadFormat(format) ? Promise.resolve({ name: `${base}.step`, data: writeStep(cadSolids(d, scope), base), mime: 'model/step' }) : writeModel(exportSolids(d, scope), format, base, d.paint ? { palette: d.paint.palette } : undefined);
     const w = this.meshWorker();
     return new Promise((ok, no) => {
       w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.file); else no(new Error(e.data.error)); };

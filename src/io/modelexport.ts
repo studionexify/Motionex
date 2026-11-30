@@ -1,4 +1,4 @@
-// Model writers for the Modeller: STL (binary / ASCII), 3MF, OBJ, PLY and AMF from named triangle soups
+// Mesh writers for the Modeller (the CAD writer is step.ts): STL (binary / ASCII), 3MF, OBJ, PLY and AMF from named triangle soups
 // (9 floats per triangle, mm, z up). Indexed formats weld vertices first, so shared corners are one vertex.
 import JSZip from 'jszip';
 
@@ -11,14 +11,19 @@ export interface Solid {
 }
 /** Filament colours of a painted piece: palette[slot - 1] as '#rrggbb'. */
 export interface ModelColours { palette: string[] }
-export type ModelFormat = 'stl' | 'stl-ascii' | '3mf' | 'obj' | 'ply' | 'amf';
-export const FORMATS: { id: ModelFormat; label: string; ext: string; hint: string }[] = [
-  { id: 'stl', label: 'STL (binary)', ext: 'stl', hint: 'Works everywhere. One mesh, no units or names.' },
-  { id: '3mf', label: '3MF', ext: '3mf', hint: 'Modern slicer format: millimetre units, each part of a set is its own object.' },
-  { id: 'obj', label: 'OBJ', ext: 'obj', hint: 'Plain text mesh, one named group per part. Opens in any 3D or CAD tool.' },
-  { id: 'ply', label: 'PLY', ext: 'ply', hint: 'Binary mesh for scanning and mesh tools.' },
-  { id: 'amf', label: 'AMF', ext: 'amf', hint: 'Additive Manufacturing File: millimetre units, one object per part.' },
-  { id: 'stl-ascii', label: 'STL (text)', ext: 'stl', hint: 'Human-readable STL. Large files.' },
+export type MeshFormat = 'stl' | 'stl-ascii' | '3mf' | 'obj' | 'ply' | 'amf';
+/** CAD formats hold exact surfaces (B-rep), written from the CAD model, never from triangles. */
+export type CadFormat = 'step';
+export type ModelFormat = MeshFormat | CadFormat;
+export const isCadFormat = (f: ModelFormat): f is CadFormat => f === 'step';
+export const FORMATS: { id: ModelFormat; label: string; ext: string; hint: string; kind: 'cad' | 'mesh' }[] = [
+  { id: 'step', label: 'STEP (AP214)', ext: 'step', kind: 'cad', hint: 'CAD solid with exact surfaces and edges, in millimetres. Opens in Fusion, SolidWorks, FreeCAD, Onshape, Rhino. Walls are NURBS surfaces fitted to the design.' },
+  { id: 'stl', label: 'STL (binary)', ext: 'stl', kind: 'mesh', hint: 'Works everywhere. One mesh, no units or names.' },
+  { id: '3mf', label: '3MF', ext: '3mf', kind: 'mesh', hint: 'Modern slicer format: millimetre units, each part of a set is its own object.' },
+  { id: 'obj', label: 'OBJ', ext: 'obj', kind: 'mesh', hint: 'Plain text mesh, one named group per part. Opens in any 3D or CAD tool.' },
+  { id: 'ply', label: 'PLY', ext: 'ply', kind: 'mesh', hint: 'Binary mesh for scanning and mesh tools.' },
+  { id: 'amf', label: 'AMF', ext: 'amf', kind: 'mesh', hint: 'Additive Manufacturing File: millimetre units, one object per part.' },
+  { id: 'stl-ascii', label: 'STL (text)', ext: 'stl', kind: 'mesh', hint: 'Human-readable STL. Large files.' },
 ];
 export interface Welded { verts: Float32Array; tris: Uint32Array; /** slot per kept triangle */ slots?: Uint8Array }
 
@@ -202,9 +207,9 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
 }
 
 export interface ExportFile { name: string; data: Uint8Array; mime: string }
-const MIME: Record<ModelFormat, string> = { stl: 'model/stl', 'stl-ascii': 'model/stl', '3mf': 'model/3mf', obj: 'text/plain', ply: 'application/octet-stream', amf: 'application/xml' };
+const MIME: Record<MeshFormat, string> = { stl: 'model/stl', 'stl-ascii': 'model/stl', '3mf': 'model/3mf', obj: 'text/plain', ply: 'application/octet-stream', amf: 'application/xml' };
 /** Write the solids in a format. `base` is the file name without extension. */
-export async function writeModel(solids: Solid[], fmt: ModelFormat, base: string, colours?: ModelColours): Promise<ExportFile> {
+export async function writeModel(solids: Solid[], fmt: MeshFormat, base: string, colours?: ModelColours): Promise<ExportFile> {
   const ext = FORMATS.find((f) => f.id === fmt)!.ext;
   const data = fmt === 'stl' ? stlBinary(merged(solids)) : fmt === 'stl-ascii' ? stlAscii(solids) : fmt === '3mf' ? await threeMF(solids, base, colours) : fmt === 'obj' ? obj(solids, base) : fmt === 'ply' ? ply(solids) : amf(solids, base);
   return { name: `${base}.${ext}`, data, mime: MIME[fmt] };

@@ -20,7 +20,7 @@ const SPEC: Record<MeshQuality, { relief: number; plainRow: number; minCols: num
 
 /** Narrowest feature of the relief (mm): smallest plateau or line width, measured along both directions
  *  of the pattern. Thin lines need several mesh rows across them to come out clean. */
-function finestFeature(d: Design): number {
+export function finestFeature(d: Design): number {
   const rl = d.relief, R = d.maxDiameter / 2;
   if (rl.kind === 'smooth' || rl.depth === 0) return Infinity;
   const n = Math.max(1, rl.count), cellMM = (2 * Math.PI * R) / n;

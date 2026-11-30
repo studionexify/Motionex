@@ -784,14 +784,18 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   /** Modeller: file format, what to include, and the download. */
   function exportGroup() {
     const d = D(), coaster = d.family === 'coaster' && !!d.coaster;
-    const fmts = h('div', { class: 'mxs-chips mxs-chips-3' });
-    for (const f of FORMATS) { const b = h('button', { class: `mxs-chip${S.fmt === f.id ? ' on' : ''}`, title: f.hint }, h('span', {}, f.label)); b.onclick = () => { S.fmt = f.id; persist(); renderPanel(); }; fmts.append(b); }
+    const fmts = h('div', {});
+    for (const kind of ['cad', 'mesh'] as const) {
+      const chips = h('div', { class: 'mxs-chips mxs-chips-3' });
+      for (const f of FORMATS.filter((x) => x.kind === kind)) { const b = h('button', { class: `mxs-chip${S.fmt === f.id ? ' on' : ''}`, title: f.hint }, h('span', {}, f.label)); b.onclick = () => { S.fmt = f.id; persist(); renderPanel(); }; chips.append(b); }
+      fmts.append(h('p', { class: 'mxs-hint mxs-keep' }, kind === 'cad' ? 'CAD (exact surfaces)' : 'Mesh (triangles, for printing and rendering)'), chips);
+    }
     const parts = coaster ? select<ExportScope>([['all', d.coaster!.caseOn ? `Whole set (case + ${d.coaster!.count} plates)` : `All ${d.coaster!.count} plates`], ['plate', 'One plate'], ...(d.coaster!.caseOn ? [['case', 'Case only'] as [ExportScope, string]] : [])], () => (d.coaster!.caseOn || S.scope !== 'case' ? S.scope : 'all'), (v) => { S.scope = v; persist(); }) : null;
     const fmt = FORMATS.find((f) => f.id === S.fmt)!;
     const painted = paintActive(d);
     return group('Export', fmts, h('p', { class: 'mxs-hint mxs-keep' }, painted && S.fmt === '3mf' ? `Colours are kept: ${slotsUsed(d)} filament${slotsUsed(d) > 1 ? 's' : ''} in the 3MF, opened in Bambu Studio or Orca with the colours on the model.` : fmt.hint),
-      painted && S.fmt !== '3mf' ? h('p', { class: 'mxs-hint mxs-amber mxs-keep' }, 'This format has no colours. Choose 3MF to keep them.') : null,
-      parts ? row('Include', parts, S.fmt === '3mf' || S.fmt === 'obj' || S.fmt === 'amf' ? 'Each part is its own object in the file.' : 'STL and PLY put every part in one mesh.') : null,
+      painted && S.fmt !== '3mf' ? h('p', { class: 'mxs-hint mxs-amber mxs-keep' }, S.fmt === 'step' ? 'STEP carries no colours here. Choose 3MF to keep them.' : 'This format has no colours. Choose 3MF to keep them.') : null,
+      parts ? row('Include', parts, S.fmt === '3mf' || S.fmt === 'obj' || S.fmt === 'amf' || S.fmt === 'step' ? 'Each part is its own object in the file.' : 'STL and PLY put every part in one mesh.') : null,
       isStandPart(d) ? h('p', { class: 'mxs-hint mxs-keep' }, 'Exporting the stand. Switch to the shade under Lamp fitting to export that.') : null,
       exportB,
       h('p', { class: 'mxs-hint mxs-keep' }, 'Millimetres, z up, the piece standing on z = 0. Built at full quality, so big reliefs can take a few seconds.'));
