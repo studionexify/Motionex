@@ -370,12 +370,12 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   surpriseB.onclick = () => { const name = S.design.name; S.design = surprise(S.design.family); S.design.name = name; changed(true); renderAll(); };
   themeB.onclick = () => { const dark = !(root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)); S.theme = dark ? 'dark' : 'light'; root.dataset.theme = S.theme; persist(); view.setTheme(dark); };
   exportB.onclick = () => {
-    exportB.disabled = true; const label = exportB.lastChild!.textContent; exportB.lastChild!.textContent = M ? 'Preparing…' : 'Preparing STL…';
+    exportB.disabled = true; const label = M ? 'Download' : 'Export model (STL)'; exportB.lastChild!.textContent = M ? 'Preparing…' : 'Preparing STL…';
     const work = M
       ? view.exportFile(JSON.parse(JSON.stringify(S.design)), S.fmt, fileBase(), S.design.family === 'coaster' ? S.scope : 'all').then((f) => saveOut(exportB, f.name, f.data))
       : view.exportStl(JSON.parse(JSON.stringify(S.design))).then((stl) => saveOut(exportB, `${fileBase()}.stl`, new Uint8Array(stl)));
     void work.catch((e) => flash(exportB, `Export failed: ${String((e as Error).message)}`))
-      .finally(() => { exportB.disabled = false; if (exportB.lastChild) exportB.lastChild.textContent = label; });
+      .finally(() => { exportB.disabled = false; setTimeout(() => { exportB.textContent = ''; exportB.append(icon('export'), label ?? 'Download'); }, 1500); });
   };
   topExport.onclick = () => { S.rail = 'studio'; renderAll(); right.scrollTo?.({ top: right.scrollHeight, behavior: 'smooth' }); exportB.focus(); };
   const fileBase = () => slug(S.design.name) + (isStandPart(S.design) ? '-stand' : '');
