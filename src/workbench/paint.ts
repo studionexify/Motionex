@@ -4,7 +4,9 @@
 // every triangle gets its slot from its own position and direction, whatever quality the mesh was built at.
 import { surfaceParts, twistAt, type Design } from './design';
 
-export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part';
+export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part' | 'brush';
+/** One brush stroke: dabs of radius r (mm) on a part, stored as x,y,z (part coordinates) and the surface normal there. */
+export interface BrushStroke { r: number; part: string; p: number[] }
 export type PaintFace = 'outer' | 'inner' | 'top' | 'bottom';
 export interface PaintRegion {
   id: string; kind: PaintKind;
@@ -18,6 +20,8 @@ export interface PaintRegion {
   relief?: 'raised' | 'recessed';
   /** part: 'plates' | 'case' | 'plate-N' | 'stand' | 'piece' */
   part?: string;
+  /** brush: the strokes */
+  strokes?: BrushStroke[];
 }
 export interface PaintSet { palette: string[]; regions: PaintRegion[] }
 /** One printed part inside a mesh: its triangle range and where its own origin sits (coaster plates are laid out side by side). */
@@ -34,6 +38,7 @@ export const newRegion = (kind: PaintKind, d: Design, slot = 2): PaintRegion => 
     case 'stripes': return { id, kind, slot, on: true, count: 12, duty: 0.5, phase: 0, follow: true };
     case 'face': return { id, kind, slot, on: true, face: 'inner' };
     case 'relief': return { id, kind, slot, on: true, relief: 'raised' };
+    case 'brush': return { id, kind, slot, on: true, strokes: [] };
     default: return { id, kind: 'part', slot, on: true, part: d.family === 'coaster' ? 'plates' : d.family === 'shade' ? 'piece' : 'piece' };
   }
 };
@@ -57,6 +62,8 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
   const needRel = revolved && regs.some((r) => r.kind === 'relief');
   const outerP = needRel ? surfaceParts(d, 'outer') : null, innerP = needRel ? surfaceParts(d, 'inner') : null;
   const thr = 0.25 * Math.abs(d.relief.depth), TAU = Math.PI * 2;
+  const masks = new Map<string, Uint8Array>();
+  if (regs.some((r) => r.kind === 'brush' && r.strokes?.length)) brushMasks(soup, ranges, regs, masks);
   let ri = 0;
   for (let t = 0; t < n; t++) {
     while (ri < ranges.length - 1 && t >= ranges[ri].to) ri++;
@@ -86,10 +93,51 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
           }
           break;
         case 'part': hit = partMatches(r.part, R.part); break;
+        case 'brush': hit = masks.get(r.id)?.[t] === 1; break;
       }
       if (hit) slot = r.slot;
     }
     out[t] = slot;
   }
   return out;
+}
+
+const CELL = 2, cellKey = (x: number, y: number, z: number) => ((Math.floor(x / CELL) + 512) * 1024 + (Math.floor(y / CELL) + 512)) * 1024 + (Math.floor(z / CELL) + 512);
+/** Triangles under each brush region: centroid within the dab radius and facing the same way as the surface under the brush. */
+function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
+  const n = soup.length / 9, grid = new Map<number, number[]>(), c = new Float32Array(n * 6), part = new Uint16Array(n);
+  let ri = 0;
+  for (let t = 0; t < n; t++) {
+    while (ri < ranges.length - 1 && t >= ranges[ri].to) ri++;
+    const R = ranges[ri], k = t * 9;
+    const cx = (soup[k] + soup[k + 3] + soup[k + 6]) / 3 - R.ox, cy = (soup[k + 1] + soup[k + 4] + soup[k + 7]) / 3 - R.oy, cz = (soup[k + 2] + soup[k + 5] + soup[k + 8]) / 3;
+    const ux = soup[k + 3] - soup[k], uy = soup[k + 4] - soup[k + 1], uz = soup[k + 5] - soup[k + 2], wx = soup[k + 6] - soup[k], wy = soup[k + 7] - soup[k + 1], wz = soup[k + 8] - soup[k + 2];
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1;
+    c[t * 6] = cx; c[t * 6 + 1] = cy; c[t * 6 + 2] = cz; c[t * 6 + 3] = nx / l; c[t * 6 + 4] = ny / l; c[t * 6 + 5] = nz / l; part[t] = ri;
+    const key = cellKey(cx, cy, cz) * 8 + (ri & 7);
+    const b = grid.get(key); if (b) b.push(t); else grid.set(key, [t]);
+  }
+  const rIndex = new Map(ranges.map((r, i) => [r.part, i]));
+  for (const r of regs) {
+    if (r.kind !== 'brush' || !r.strokes?.length) continue;
+    const m = new Uint8Array(n);
+    for (const st of r.strokes) {
+      const pi = rIndex.get(st.part); if (pi === undefined) continue;
+      const rr = st.r * st.r, reach = Math.ceil(st.r / CELL);
+      for (let k = 0; k + 5 < st.p.length; k += 6) {
+        const px = st.p[k], py = st.p[k + 1], pz = st.p[k + 2], bx = Math.floor(px / CELL), by = Math.floor(py / CELL), bz = Math.floor(pz / CELL);
+        for (let ix = bx - reach; ix <= bx + reach; ix++) for (let iy = by - reach; iy <= by + reach; iy++) for (let iz = bz - reach; iz <= bz + reach; iz++) {
+          const list = grid.get((((ix + 512) * 1024 + (iy + 512)) * 1024 + (iz + 512)) * 8 + (pi & 7)); if (!list) continue;
+          for (const t of list) {
+            if (part[t] !== pi || m[t]) continue;
+            const dx = c[t * 6] - px, dy = c[t * 6 + 1] - py, dz = c[t * 6 + 2] - pz;
+            if (dx * dx + dy * dy + dz * dz > rr) continue;
+            if (c[t * 6 + 3] * st.p[k + 3] + c[t * 6 + 4] * st.p[k + 4] + c[t * 6 + 5] * st.p[k + 5] < 0.3) continue;
+            m[t] = 1;
+          }
+        }
+      }
+    }
+    masks.set(r.id, m);
+  }
 }

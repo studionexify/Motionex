@@ -615,7 +615,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
 
   function designPanel() {
-    right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', M ? 'Colours' : 'Appearance']], () => S.designTab, (v) => { S.designTab = v; renderPanel(); }));
+    right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', M ? 'Colours' : 'Appearance']], () => S.designTab, (v) => { S.designTab = v; renderPanel(); renderTools(); }));
     if (S.designTab === 'shape' && D().family === 'coaster' && D().coaster) { coasterShapePanel(); return; }
     if (S.designTab === 'shape') {
       const editor = profileEditor();
@@ -754,7 +754,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const parts: [string, string][] = d.family === 'coaster' && d.coaster ? [['plates', 'All plates'], ...(d.coaster.caseOn ? [['case', 'Case'] as [string, string]] : []), ...Array.from({ length: d.coaster.count }, (_, k) => [`plate-${k + 1}`, `Plate ${k + 1}`] as [string, string])] : [];
     const FACES: [PaintFace, string][] = [['outer', 'Outside wall'], ['inner', 'Inside wall'], ['top', 'Top / rim'], ['bottom', 'Bottom / base']];
     const list = h('div', { class: 'mxs-regions' });
-    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part' };
+    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part', brush: 'Brush' };
     const unit = d.family === 'coaster' && d.coaster ? d.coaster.thickness : d.height;
     P.regions.forEach((r: PaintRegion, i: number) => {
       const on = toggle(() => r.on, (v) => (r.on = v), ch);
@@ -768,12 +768,14 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       if (r.kind === 'stripes') body.push(row('Stripes', num(() => r.count ?? 12, (v) => (r.count = Math.round(v)), 1, 96, 1, '', ch)), row('Stripe width', num(() => (r.duty ?? 0.5) * 100, (v) => (r.duty = v / 100), 5, 95, 1, '%', ch)), row('Turn', num(() => r.phase ?? 0, (v) => (r.phase = v), 0, 360, 1, '°', ch)), d.family !== 'coaster' && d.twist ? row('Follow twist', toggle(() => !!r.follow, (v) => (r.follow = v), ch)) : null);
       if (r.kind === 'face') body.push(row('Face', select(FACES, () => r.face ?? 'outer', (v) => (r.face = v), ch)));
       if (r.kind === 'relief') body.push(row('Which part of the relief', select<'raised' | 'recessed'>([['raised', 'Raised'], ['recessed', 'Carved in']], () => r.relief ?? 'raised', (v) => (r.relief = v), ch)));
+      if (r.kind === 'brush') body.push(h('p', { class: 'mxs-hint mxs-keep' }, `${r.strokes?.length ?? 0} stroke${r.strokes?.length === 1 ? '' : 's'} painted by hand. Paint more with the brush tool on the model.`));
       if (r.kind === 'part') body.push(row('Part', select(parts, () => r.part ?? 'plates', (v) => (r.part = v), ch)));
       const card = h('div', { class: `mxs-region${r.on ? '' : ' off'}` }, h('div', { class: 'mxs-region-h' }, on, h('b', {}, TITLE[r.kind]), h('span', { class: 'mxs-grow' }), ibtn('chev', 'Move up', () => move(-1)), ibtn('chev', 'Move down', () => move(1)), del), ...body);
       list.append(card);
     });
     const addBtn = (kind: PaintKind, label: string, tip: string) => { const b = h('button', { class: 'mxs-btn mxs-sm', title: tip }, icon('plus', 12), label); b.onclick = () => { if (P.palette.length < 2) P.palette.push(DEFAULT_PALETTE[1]); P.regions.push(newRegion(kind, d, 2 + (P.regions.length % (P.palette.length - 1)))); redo(); }; return b; };
-    const kinds = h('div', { class: 'mxs-btnrow mxs-wrap' }, addBtn('band', 'Layers', 'Colour a band of heights'), addBtn('stripes', 'Stripes', 'Vertical stripes round the piece'), addBtn('face', 'Face', 'Outside, inside, top or bottom'), ...(d.family !== 'shade' || !isStandPart(d) ? [addBtn('relief', 'Relief', 'Colour the raised or carved pattern')] : []), ...(parts.length ? [addBtn('part', 'Part', 'Colour a whole plate or the case')] : []));
+    const brushBtn = h('button', { class: `mxs-btn mxs-sm${S.tool === 'brush' ? ' mxs-accent' : ''}`, title: 'Paint by hand on the model' }, icon('brush', 12), 'Brush'); brushBtn.onclick = () => { S.tool = S.tool === 'brush' ? 'orbit' : 'brush'; if (P.palette.length < 2) { P.palette.push(DEFAULT_PALETTE[1]); changed(true); } renderTools(); renderPanel(); };
+    const kinds = h('div', { class: 'mxs-btnrow mxs-wrap' }, brushBtn, addBtn('band', 'Layers', 'Colour a band of heights'), addBtn('stripes', 'Stripes', 'Vertical stripes round the piece'), addBtn('face', 'Face', 'Outside, inside, top or bottom'), ...(d.family !== 'shade' || !isStandPart(d) ? [addBtn('relief', 'Relief', 'Colour the raised or carved pattern')] : []), ...(parts.length ? [addBtn('part', 'Part', 'Colour a whole plate or the case')] : []));
     const clear = h('button', { class: 'mxs-btn mxs-sm' }, 'Clear colours'); clear.onclick = () => { P.regions = []; redo(); };
     right.append(group('Colour regions', P.regions.length ? list : h('p', { class: 'mxs-hint mxs-keep' }, 'Nothing painted yet. Add a region: later ones paint over earlier ones.'), kinds, P.regions.length ? h('div', { class: 'mxs-btnrow' }, clear) : null,
       h('p', { class: 'mxs-hint mxs-keep' }, `Heights are in mm from the bottom of the ${d.family === 'coaster' ? 'plate' : 'piece'}. Painting follows the real surface, so stripes, relief and layers stay exact at any detail.`)));
@@ -920,7 +922,30 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     ['lasso', 'Lasso', 'Draw round an area: selects the visible surface inside it.'],
     ['band', 'Band', 'Drag up or down the piece: selects every line in that height band.'],
   ];
+  let brushSlot = 2;
   function renderTools() {
+    if (M) {
+      const show = S.rail === 'studio' && S.designTab === 'look';
+      toolBar.hidden = !show;
+      const on = show && S.tool === 'brush';
+      view.setToolMode(on); view.canvas.style.cursor = on ? 'crosshair' : '';
+      if (!show) return;
+      toolBar.innerHTML = '';
+      const P = S.design.paint ?? defaultPaint();
+      for (const [id, label, tip] of [['orbit', 'Orbit', 'Drag to turn the model'], ['brush', 'Brush', 'Paint on the model: drag over it']] as const) {
+        const b = h('button', { class: `mxs-tool${S.tool === id ? ' on' : ''}`, title: `${label}: ${tip}`, 'aria-label': label }, icon(id, 16)); b.onclick = () => { S.tool = id; renderTools(); if (S.designTab === 'look') renderPanel(); }; toolBar.append(b);
+      }
+      if (S.tool === 'brush') {
+        if (brushSlot > P.palette.length) brushSlot = Math.min(2, P.palette.length);
+        toolBar.append(h('span', { class: 'mxs-tsep' }));
+        P.palette.forEach((c, i) => { const b = h('button', { class: `mxs-slot${brushSlot === i + 1 ? ' on' : ''}`, style: `background:${c}`, title: i === 0 ? 'Colour 1: the body colour (paints over to erase)' : `Colour ${i + 1}`, 'aria-label': `Brush colour ${i + 1}` }); b.onclick = () => { brushSlot = i + 1; renderTools(); }; toolBar.append(b); });
+        const r = h('input', { type: 'range', min: '1', max: '40', step: '0.5', value: String(S.brushR), 'aria-label': 'Brush size', title: 'Brush size (mm)' }) as HTMLInputElement;
+        const lbl = h('span', { class: 'mxs-tlbl' }, `${S.brushR} mm`);
+        r.oninput = () => { S.brushR = +r.value; lbl.textContent = `${S.brushR} mm`; };
+        toolBar.append(h('span', { class: 'mxs-tsep' }), r, lbl);
+      }
+      return;
+    }
     const show = S.rail === 'studio' && S.step === 'motion' && S.motionTab === 'body';
     toolBar.hidden = !show;
     view.setToolMode(show && S.tool !== 'orbit');
@@ -973,6 +998,39 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const rows = [...byLayer.entries()].map(([l, cells]) => ({ z: layerDesignZ(res, l), dz: lhNow() / 2, cells }));
     return { rects: rowsToRects(rows, neg), kinds };
   }
+  // Modeller brush: drag over the model; dabs show at once, the stroke is stored when you let go
+  let mStroke: { region: PaintRegion; stroke: { r: number; part: string; p: number[] }; last: [number, number, number] } | null = null;
+  const brushOn = () => M && !toolBar.hidden && S.tool === 'brush';
+  const mDab = (e: PointerEvent) => {
+    if (!mStroke) return;
+    const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
+    const P = S.design.paint!, [x, y, z] = hit.p, r = S.brushR;
+    if (mStroke.stroke.p.length && Math.hypot(x - mStroke.last[0], y - mStroke.last[1], z - mStroke.last[2]) < Math.max(0.6, r * 0.3)) return;
+    if (mStroke.stroke.part !== hit.part && mStroke.stroke.p.length) { mStroke.region.strokes!.push(mStroke.stroke = { r, part: hit.part, p: [] }); }
+    else if (!mStroke.stroke.p.length) mStroke.stroke.part = hit.part;
+    const q = (v: number) => Math.round(v * 100) / 100;
+    mStroke.stroke.p.push(q(x), q(y), q(z), q(hit.n[0]), q(hit.n[1]), q(hit.n[2])); mStroke.last = [x, y, z];
+    view.dab(hit, r, P.palette[mStroke.region.slot - 1] ?? P.palette[0]);
+  };
+  view.canvas.addEventListener('pointerdown', (e) => {
+    if (!brushOn() || e.button !== 0) return;
+    const P = (S.design.paint ??= defaultPaint());
+    if (brushSlot > P.palette.length) brushSlot = 1;
+    let region = P.regions[P.regions.length - 1];
+    if (!region || region.kind !== 'brush' || region.slot !== brushSlot || !region.on) { region = { ...newRegion('brush', S.design, brushSlot) }; P.regions.push(region); }
+    const stroke = { r: S.brushR, part: 'piece', p: [] as number[] };
+    region.strokes!.push(stroke);
+    mStroke = { region, stroke, last: [0, 0, 0] };
+    view.canvas.setPointerCapture(e.pointerId); mDab(e);
+  });
+  view.canvas.addEventListener('pointermove', (e) => { if (mStroke) mDab(e); });
+  const endStroke = () => {
+    if (!mStroke) return;
+    const { region, stroke } = mStroke; mStroke = null;
+    if (!stroke.p.length) { region.strokes = region.strokes!.filter((s) => s !== stroke); if (!region.strokes.length) S.design.paint!.regions = S.design.paint!.regions.filter((r) => r !== region); return; }
+    S.fmt = '3mf'; changed(true); renderPanel();
+  };
+  view.canvas.addEventListener('pointerup', endStroke); view.canvas.addEventListener('pointercancel', endStroke);
   let drag: { tool: Tool; x: number; y: number; neg: boolean; pts: [number, number][]; z0?: number; band?: number; last?: [number, number] } | null = null;
   const cv = view.canvas;
   cv.addEventListener('pointerdown', (e) => {

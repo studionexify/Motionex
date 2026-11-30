@@ -78,3 +78,30 @@ describe('painted coaster set', () => {
     expect(r.objects).toHaveLength(4);
   }, 120_000);
 });
+
+describe('brush strokes', () => {
+  it('paints the triangles under the dabs and only the side they face', async () => {
+    const d = defaultDesign('vase'); d.paint = defaultPaint();
+    const r = newRegion('brush', d, 3);
+    // a stroke down the outside of the wall at +x, 60 mm up, radius 8 mm
+    const R = d.maxDiameter / 2;
+    const [probe] = exportSolids(d, 'all', 'quick'); const soup = probe.soup;
+    let hit = -1, bestD = 1e9;
+    for (let t = 0; t < soup.length / 9; t++) { const k = t * 9, cx = (soup[k] + soup[k + 3] + soup[k + 6]) / 3, cy = (soup[k + 1] + soup[k + 4] + soup[k + 7]) / 3, cz = (soup[k + 2] + soup[k + 5] + soup[k + 8]) / 3; const dd = Math.abs(cy) + Math.abs(cz - 60) + (cx > 0 ? 0 : 1e6); if (dd < bestD) { bestD = dd; hit = t; } }
+    const k = hit * 9, px = (soup[k] + soup[k + 3] + soup[k + 6]) / 3, py = (soup[k + 1] + soup[k + 4] + soup[k + 7]) / 3, pz = (soup[k + 2] + soup[k + 5] + soup[k + 8]) / 3;
+    const l = Math.hypot(px, py) || 1;
+    r.strokes = [{ r: 8, part: 'piece', p: [px, py, pz, px / l, py / l, 0] }];
+    d.paint.regions = [r];
+    const [s] = exportSolids(d, 'all', 'quick');
+    const painted = count(s.slots!, 3);
+    expect(painted).toBeGreaterThan(20);
+    for (let t = 0; t < s.slots!.length; t++) if (s.slots![t] === 3) {
+      const q = t * 9, cx = (s.soup[q] + s.soup[q + 3] + s.soup[q + 6]) / 3, cy = (s.soup[q + 1] + s.soup[q + 4] + s.soup[q + 7]) / 3, cz = (s.soup[q + 2] + s.soup[q + 5] + s.soup[q + 8]) / 3;
+      expect(Math.hypot(cx - px, cy - py, cz - pz)).toBeLessThanOrEqual(8.001);
+      const ux = s.soup[q + 3] - s.soup[q], uy = s.soup[q + 4] - s.soup[q + 1], uz = s.soup[q + 5] - s.soup[q + 2], wx = s.soup[q + 6] - s.soup[q], wy = s.soup[q + 7] - s.soup[q + 1], wz = s.soup[q + 8] - s.soup[q + 2];
+      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz;
+      expect(nx * cx + ny * cy).toBeGreaterThan(0);          // faces outward: the outside of the wall, never its inside
+    }
+    expect(R).toBeGreaterThan(0);
+  }, 60_000);
+});

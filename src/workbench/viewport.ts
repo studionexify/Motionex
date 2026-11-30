@@ -6,8 +6,9 @@ import * as THREE from 'three';
 import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
-import { ghosts } from './fitting';
+import { ghosts, isStandPart } from './fitting';
 import { partSize } from './stand';
 import type { GenResult } from './generator';
 import { DEFECT, type PrintSim } from './physics';
@@ -285,6 +286,52 @@ export class StudioView {
     for (const k of [G + G2, G + G2 + 1]) { grid[k * 3] = base.r; grid[k * 3 + 1] = base.g; grid[k * 3 + 2] = base.b; }
     for (let v = 0; v < m.src.length; v++) { const k = m.src[v] * 3; c[v * 3] = grid[k]; c[v * 3 + 1] = grid[k + 1]; c[v * 3 + 2] = grid[k + 2]; }
     col.needsUpdate = true;
+  }
+
+  // ───────── brush painting (Modeller): pick on the real mesh, recolour the triangles under the brush at once
+  private bvhFor: THREE.BufferGeometry | null = null;
+  private triGrid: Map<number, number[]> | null = null; private triGridFor: BuiltMesh | null = null;
+  /** What is under the pointer on the model: point and surface normal in design coordinates, and the part (coaster plate, case…). */
+  pickSurface(clientX: number, clientY: number): { p: [number, number, number]; n: [number, number, number]; part: string; ox: number; oy: number } | null {
+    const mesh = this.mesh, m = this.built;
+    if (!mesh || !m || !this.showModel) return null;
+    if (this.bvhFor !== mesh.geometry) { (mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(mesh.geometry); mesh.raycast = acceleratedRaycast; this.bvhFor = mesh.geometry; }
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, this.camera);
+    const hit = rc.intersectObject(mesh, false)[0];
+    if (!hit || hit.faceIndex == null) return null;
+    const t = hit.faceIndex, P = m.position, k = t * 9;
+    const ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    const r = (m.ranges ?? []).find((q) => t >= q.from && t < q.to);
+    const ox = r?.ox ?? 0, oy = r?.oy ?? 0;
+    return { p: [hit.point.x - ox, hit.point.y - oy, hit.point.z], n: [nx, ny, nz], part: r?.part ?? (this.design && isStandPart(this.design) ? 'stand' : 'piece'), ox, oy };
+  }
+  /** Show a brush dab straight away: the triangles within r mm of the point that face the same way take the colour. */
+  dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number }, r: number, colour: string) {
+    const m = this.built, mesh = this.mesh; if (!m || !mesh) return;
+    const P = m.position, C = 2, key = (x: number, y: number, z: number) => ((Math.floor(x / C) + 512) * 1024 + (Math.floor(y / C) + 512)) * 1024 + (Math.floor(z / C) + 512);
+    if (this.triGridFor !== m || !this.triGrid) {
+      const g = new Map<number, number[]>();
+      for (let t = 0; t < P.length / 9; t++) { const k = t * 9, kk = key((P[k] + P[k + 3] + P[k + 6]) / 3, (P[k + 1] + P[k + 4] + P[k + 7]) / 3, (P[k + 2] + P[k + 5] + P[k + 8]) / 3); const b = g.get(kk); if (b) b.push(t); else g.set(kk, [t]); }
+      this.triGrid = g; this.triGridFor = m;
+    }
+    const grid = this.triGrid!;
+    const col = new THREE.Color(colour), attr = mesh.geometry.getAttribute('color') as THREE.BufferAttribute, c = attr.array as Float32Array;
+    const wx0 = hit.p[0] + hit.ox, wy0 = hit.p[1] + hit.oy, wz0 = hit.p[2], reach = Math.ceil(r / C), rr = r * r;
+    for (let ix = Math.floor(wx0 / C) - reach; ix <= Math.floor(wx0 / C) + reach; ix++) for (let iy = Math.floor(wy0 / C) - reach; iy <= Math.floor(wy0 / C) + reach; iy++) for (let iz = Math.floor(wz0 / C) - reach; iz <= Math.floor(wz0 / C) + reach; iz++) {
+      const list: number[] | undefined = grid.get(((ix + 512) * 1024 + (iy + 512)) * 1024 + (iz + 512)); if (!list) continue;
+      for (const t of list) {
+        const k = t * 9, cx = (P[k] + P[k + 3] + P[k + 6]) / 3 - wx0, cy = (P[k + 1] + P[k + 4] + P[k + 7]) / 3 - wy0, cz = (P[k + 2] + P[k + 5] + P[k + 8]) / 3 - wz0;
+        if (cx * cx + cy * cy + cz * cz > rr) continue;
+        const ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
+        const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
+        if ((nx * hit.n[0] + ny * hit.n[1] + nz * hit.n[2]) / l < 0.3) continue;
+        for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col.r; c[o + 1] = col.g; c[o + 2] = col.b; }
+      }
+    }
+    attr.needsUpdate = true; this.draw();
   }
 
   /** Standard view: front-left three-quarter view from a little above, whole piece in frame. */
