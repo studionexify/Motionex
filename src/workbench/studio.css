@@ -364,3 +364,17 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
 .mxs-field { display: grid; gap: 3px; font-size: 11.5px; color: var(--mxs-muted); }
 .mxs-field input, .mxs-field select { height: 28px; }
 .mxs-found { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+
+/* Modeller colours */
+.mxs-pal { display: flex; flex-wrap: wrap; gap: 8px; }
+.mxs-palc { display: flex; align-items: center; gap: 4px; }
+.mxs-palc b { font-size: 11px; min-width: 12px; text-align: center; color: var(--mxs-muted); }
+.mxs-palc input[type=color] { width: 34px; height: 28px; padding: 0; border: 1px solid var(--mxs-line); border-radius: 6px; background: none; }
+.mxs-slots { display: flex; flex-wrap: wrap; gap: 5px; }
+.mxs-slot { width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--mxs-line); cursor: pointer; padding: 0; }
+.mxs-slot.on { outline: 2px solid var(--mxs-accent, #2f6f9f); outline-offset: 1px; }
+.mxs-regions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.mxs-region { border: 1px solid var(--mxs-line); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+.mxs-region.off { opacity: .55; }
+.mxs-region-h { display: flex; align-items: center; gap: 6px; }
+.mxs-wrap { flex-wrap: wrap; }

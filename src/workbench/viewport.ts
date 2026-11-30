@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
-import { buildMesh, exportSolids, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
+import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
 import { writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
 import { ghosts } from './fitting';
 import { partSize } from './stand';
@@ -151,6 +151,7 @@ export class StudioView {
   /** shape key of the full-quality mesh on screen */
   private viewKey = '';
   private idle = 0;
+  private paintKey = ''; private paintTimer = 0;
   setDesign(d: Design, color = '#ece6dc', quick = false) {
     this.design = d; this.surf = makeSurface(d);
     const colourOnly = this.baseColor.getHexString() !== new THREE.Color(color).getHexString();
@@ -161,9 +162,11 @@ export class StudioView {
     this.buildGrid();
     this.buildGhosts(d);
     if (firstFrame || d.family !== this.lastFamily) { this.lastFamily = d.family; this.fit(); }
-    const key = JSON.stringify({ ...d, name: '' });
+    const key = JSON.stringify({ ...d, name: '', paint: undefined });
+    const pkey = JSON.stringify(d.paint ?? null), paintChanged = pkey !== this.paintKey; this.paintKey = pkey;
     if (key === this.shapeKey && this.built) {
       if (colourOnly) { this.paintMesh(); this.draw(); }
+      else if (paintChanged) { clearTimeout(this.paintTimer); this.paintTimer = window.setTimeout(() => { this.paintMesh(); this.draw(); }, 40); }
       if (quick || this.viewKey === key) return;                    // nothing new to build
       clearTimeout(this.idle);
       this.idle = window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'view', key, seq: ++this.meshSeq }); }, 350);
@@ -230,7 +233,7 @@ export class StudioView {
   }
   /** Model file (STL, 3MF, OBJ, PLY, AMF) at export quality (in the background when possible). */
   exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all'): Promise<ExportFile> {
-    if (!this.meshWorker) return writeModel(exportSolids(d, scope), format, base);
+    if (!this.meshWorker) return writeModel(exportSolids(d, scope), format, base, d.paint ? { palette: d.paint.palette } : undefined);
     const w = this.meshWorker();
     return new Promise((ok, no) => {
       w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.file); else no(new Error(e.data.error)); };
@@ -261,6 +264,13 @@ export class StudioView {
     if (!this.mesh || !this.design || !m) return;
     const col = this.mesh.geometry.getAttribute('color') as THREE.BufferAttribute, c = col.array as Float32Array;
     const base = this.baseColor, fn = this.highlight, H = this.design.height;
+    // painted colours (Modeller): every triangle takes the colour of its palette slot
+    const slots = !fn ? meshSlots(this.design, m) : null;
+    if (slots && this.design.paint) {
+      const pc = this.design.paint.palette.map((h) => new THREE.Color(h));
+      for (let t = 0; t < slots.length; t++) { const col3 = pc[slots[t] - 1] ?? pc[0]; for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col3.r; c[o + 1] = col3.g; c[o + 2] = col3.b; } }
+      col.needsUpdate = true; return;
+    }
     if (!fn) { for (let k = 0; k < c.length; k += 3) { c[k] = base.r; c[k + 1] = base.g; c[k + 2] = base.b; } col.needsUpdate = true; return; }
     // colour per grid point, then spread to the triangles that use it
     const W = m.outer.cols + 1, G = (m.outer.rows + 1) * W, G2 = (m.inner.rows + 1) * W;

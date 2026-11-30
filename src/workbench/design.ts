@@ -23,6 +23,7 @@ import { bevelH, geoSd, mapGeo, patternGeo, type Geo } from './patterngeo';
 import { PATTERNS, patternById, sampleMapCubic, sampleMapVector, setEdge, setMinLine, type HeightMap } from './reliefs';
 import { defaultFitting, fitOpening, seatOf, type Fitting } from './fitting';
 import { standEstimate } from './stand';
+import type { PaintSet } from './paint';
 export type TwistShape = 'linear' | 's' | 'wave';
 
 export interface ProfilePoint { r: number; t: number } // r: 0..1 of max radius, t: 0..1 of height
@@ -47,6 +48,8 @@ export interface Design {
   coaster?: CoasterSet;
   /** Lamp fitting (pendants and table shades): holder seat, bulb, stand. See fitting.ts. */
   fitting?: Fitting;
+  /** Colours: palette and regions (Modeller). */
+  paint?: PaintSet;
   /** Which printed part is shown and sliced: the piece itself or the table shade's stand. */
   part?: 'piece' | 'stand';
 }
@@ -241,6 +244,9 @@ function twistEase(d: Design, t: number) {
   if (d.twistShape === 'wave') return Math.sin(Math.PI * t);
   return t;
 }
+
+/** Twist (rad) of the pattern at height z (mm). */
+export const twistAt = (d: Design, z: number) => ((d.twist * Math.PI) / 180) * twistEase(d, clamp(z / d.height, 0, 1));
 
 /** Radius (mm) of the outer wall at height z (mm) and angle θ (rad). The function every stage reads. */
 export function makeSurface(d: Design) {

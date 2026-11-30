@@ -18,6 +18,7 @@ import { applyStand, BALLAST_DEPTH, BALLAST_FILL, buildStand, partSize, STANDS }
 import { holderById } from '../plugins/lumonex/catalog';
 import { FORMATS, type ModelFormat } from '../io/modelexport';
 import type { ExportScope } from './meshbuild';
+import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, type PaintFace, type PaintKind, type PaintRegion } from './paint';
 
 // ───────── host (printer connections; only the desktop app provides one)
 export interface PrinterLink { id: string; name: string; state: string; progress?: number; detail?: string; bed?: [number, number, number]; machine?: string; kind?: string; address?: string }
@@ -367,7 +368,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     await libSet([entry, ...lib.filter((x) => x.id !== id)].slice(0, opts.storage ? 500 : 60));
     flash(saveB, 'Saved');
   };
-  surpriseB.onclick = () => { const name = S.design.name; S.design = surprise(S.design.family); S.design.name = name; changed(true); renderAll(); };
+  surpriseB.onclick = () => { const name = S.design.name, paint = S.design.paint; S.design = surprise(S.design.family); S.design.name = name; if (paint) S.design.paint = paint; changed(true); renderAll(); };
   themeB.onclick = () => { const dark = !(root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)); S.theme = dark ? 'dark' : 'light'; root.dataset.theme = S.theme; persist(); view.setTheme(dark); };
   exportB.onclick = () => {
     exportB.disabled = true; const label = M ? 'Download' : 'Export model (STL)'; exportB.lastChild!.textContent = M ? 'Preparing…' : 'Preparing STL…';
@@ -419,7 +420,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (S.step === 'design') {
       for (const f of FAMILIES) {
         const b = h('button', { class: `mxs-fam${S.design.family === f.id ? ' on' : ''}`, title: f.hint }, icon(f.id, 20), h('span', {}, f.name));
-        b.onclick = () => { if (S.design.family === f.id) return; const name = S.design.name; S.design = defaultDesign(f.id as Family); S.design.name = name; changed(true); renderAll(); };
+        b.onclick = () => { if (S.design.family === f.id) return; const name = S.design.name, pal = S.design.paint?.palette; S.design = defaultDesign(f.id as Family); S.design.name = name; if (M && pal) S.design.paint = { palette: [...pal], regions: [] }; changed(true); renderAll(); };
         strip.append(b);
       }
       return;
@@ -516,7 +517,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   // Progressive disclosure: every section folds; only the essentials start open; your choice is remembered.
   const OPEN_KEY = 'motionex.open.v1';
   const openState: Record<string, boolean> = (() => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}'); } catch { return {}; } })();
-  const OPEN_DEFAULT = new Set(['Export', 'Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
+  const OPEN_DEFAULT = new Set(['Export', 'Palette', 'Colour regions', 'Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
   const group = (title: string, ...kids: (HTMLElement | null)[]) => {
     const key = title.split(' · ')[0];
     const d = h('details', { class: 'mxs-group' }) as HTMLDetailsElement;
@@ -614,7 +615,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
 
   function designPanel() {
-    right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', 'Appearance']], () => S.designTab, (v) => { S.designTab = v; renderPanel(); }));
+    right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', M ? 'Colours' : 'Appearance']], () => S.designTab, (v) => { S.designTab = v; renderPanel(); }));
     if (S.designTab === 'shape' && D().family === 'coaster' && D().coaster) { coasterShapePanel(); return; }
     if (S.designTab === 'shape') {
       const editor = profileEditor();
@@ -714,6 +715,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         row('Fill closed DXF shapes', toggle(() => importOpts.fillClosed, (v) => (importOpts.fillClosed = v))),
         status,
         h('p', { class: 'mxs-hint' }, 'Dark parts are raised (use Invert to carve them). Photos work best with strong contrast; logos and line art give crisp reliefs. Settings above apply to the next import.')));
+    } else if (M) {
+      paintPanel();
     } else {
       const c = h('input', { type: 'color', value: S.color, 'aria-label': 'Colour' }) as HTMLInputElement;
       c.oninput = () => { S.color = c.value; persist(); view.setDesign(S.design, S.color); };
@@ -722,6 +725,60 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       right.append(group('Render', row('Colour', c), sw));
     }
   }
+  /** Modeller: colours painted by region, exported as filaments (Bambu Studio style). */
+  function paintPanel() {
+    const d = D(); let P = d.paint;
+    if (!P) { P = d.paint = defaultPaint(); P.palette[0] = S.color; }
+    const ch = () => { if (paintActive(d)) S.fmt = '3mf'; changed(true); };
+    const redo = () => { ch(); renderPanel(); };
+    const pal = h('div', { class: 'mxs-pal' });
+    P.palette.forEach((c, i) => {
+      const inp = h('input', { type: 'color', value: c, 'aria-label': `Colour ${i + 1}`, title: i === 0 ? 'Body colour (colour 1)' : `Colour ${i + 1}` }) as HTMLInputElement;
+      inp.oninput = () => { P.palette[i] = inp.value; if (i === 0) { S.color = inp.value; } ch(); };
+      const del = i > 0 ? h('button', { class: 'mxs-ib', title: `Remove colour ${i + 1}`, 'aria-label': `Remove colour ${i + 1}` }, icon('trash', 12)) : null;
+      if (del) del.onclick = () => { P.palette.splice(i, 1); for (const r of P.regions) { if (r.slot === i + 1) r.slot = 1; else if (r.slot > i + 1) r.slot--; } redo(); };
+      pal.append(h('div', { class: 'mxs-palc' }, h('b', {}, String(i + 1)), inp, del));
+    });
+    const add = h('button', { class: 'mxs-btn mxs-sm', disabled: P.palette.length >= MAX_COLOURS }, icon('plus', 13), 'Add colour');
+    add.onclick = () => { P.palette.push(DEFAULT_PALETTE.find((c) => !P.palette.includes(c)) ?? '#888888'); redo(); };
+    const used = slotsUsed(d);
+    right.append(group('Palette', pal, h('div', { class: 'mxs-btnrow' }, add),
+      h('p', { class: 'mxs-hint mxs-keep' }, 'Colour 1 is the body. Each colour becomes one filament in the 3MF, so it shows up as a colour on the model in Bambu Studio and Orca.'),
+      used > 4 ? h('p', { class: 'mxs-hint mxs-amber mxs-keep' }, `${used} colours: a single AMS holds 4, so this print needs more than one AMS or manual changes.`) : null));
+
+    const picker = (get: () => number, set: (v: number) => void) => {
+      const w = h('div', { class: 'mxs-slots' });
+      P.palette.forEach((c, i) => { const b = h('button', { class: `mxs-slot${get() === i + 1 ? ' on' : ''}`, style: `background:${c}`, title: `Colour ${i + 1}`, 'aria-label': `Colour ${i + 1}` }); b.onclick = () => { set(i + 1); redo(); }; w.append(b); });
+      return w;
+    };
+    const parts: [string, string][] = d.family === 'coaster' && d.coaster ? [['plates', 'All plates'], ...(d.coaster.caseOn ? [['case', 'Case'] as [string, string]] : []), ...Array.from({ length: d.coaster.count }, (_, k) => [`plate-${k + 1}`, `Plate ${k + 1}`] as [string, string])] : [];
+    const FACES: [PaintFace, string][] = [['outer', 'Outside wall'], ['inner', 'Inside wall'], ['top', 'Top / rim'], ['bottom', 'Bottom / base']];
+    const list = h('div', { class: 'mxs-regions' });
+    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part' };
+    const unit = d.family === 'coaster' && d.coaster ? d.coaster.thickness : d.height;
+    P.regions.forEach((r: PaintRegion, i: number) => {
+      const on = toggle(() => r.on, (v) => (r.on = v), ch);
+      const move = (dir: number) => { const j = i + dir; if (j < 0 || j >= P.regions.length) return; [P.regions[i], P.regions[j]] = [P.regions[j], P.regions[i]]; redo(); };
+      const del = ibtn('trash', 'Delete region', () => { P.regions.splice(i, 1); redo(); });
+      const body: (HTMLElement | null)[] = [row('Colour', picker(() => r.slot, (v) => (r.slot = v)))];
+      if (r.kind === 'band' || r.kind === 'stripes') {
+        const lo = r.kind === 'band' ? 0 : 0;
+        body.push(row(r.kind === 'band' ? 'From height' : 'Only from', num(() => r.from ?? lo, (v) => (r.from = v), 0, unit, 0.5, 'mm', ch)), row(r.kind === 'band' ? 'To height' : 'Only to', num(() => r.to ?? unit, (v) => (r.to = v), 0, unit, 0.5, 'mm', ch)));
+      }
+      if (r.kind === 'stripes') body.push(row('Stripes', num(() => r.count ?? 12, (v) => (r.count = Math.round(v)), 1, 96, 1, '', ch)), row('Stripe width', num(() => (r.duty ?? 0.5) * 100, (v) => (r.duty = v / 100), 5, 95, 1, '%', ch)), row('Turn', num(() => r.phase ?? 0, (v) => (r.phase = v), 0, 360, 1, '°', ch)), d.family !== 'coaster' && d.twist ? row('Follow twist', toggle(() => !!r.follow, (v) => (r.follow = v), ch)) : null);
+      if (r.kind === 'face') body.push(row('Face', select(FACES, () => r.face ?? 'outer', (v) => (r.face = v), ch)));
+      if (r.kind === 'relief') body.push(row('Which part of the relief', select<'raised' | 'recessed'>([['raised', 'Raised'], ['recessed', 'Carved in']], () => r.relief ?? 'raised', (v) => (r.relief = v), ch)));
+      if (r.kind === 'part') body.push(row('Part', select(parts, () => r.part ?? 'plates', (v) => (r.part = v), ch)));
+      const card = h('div', { class: `mxs-region${r.on ? '' : ' off'}` }, h('div', { class: 'mxs-region-h' }, on, h('b', {}, TITLE[r.kind]), h('span', { class: 'mxs-grow' }), ibtn('chev', 'Move up', () => move(-1)), ibtn('chev', 'Move down', () => move(1)), del), ...body);
+      list.append(card);
+    });
+    const addBtn = (kind: PaintKind, label: string, tip: string) => { const b = h('button', { class: 'mxs-btn mxs-sm', title: tip }, icon('plus', 12), label); b.onclick = () => { if (P.palette.length < 2) P.palette.push(DEFAULT_PALETTE[1]); P.regions.push(newRegion(kind, d, 2 + (P.regions.length % (P.palette.length - 1)))); redo(); }; return b; };
+    const kinds = h('div', { class: 'mxs-btnrow mxs-wrap' }, addBtn('band', 'Layers', 'Colour a band of heights'), addBtn('stripes', 'Stripes', 'Vertical stripes round the piece'), addBtn('face', 'Face', 'Outside, inside, top or bottom'), ...(d.family !== 'shade' || !isStandPart(d) ? [addBtn('relief', 'Relief', 'Colour the raised or carved pattern')] : []), ...(parts.length ? [addBtn('part', 'Part', 'Colour a whole plate or the case')] : []));
+    const clear = h('button', { class: 'mxs-btn mxs-sm' }, 'Clear colours'); clear.onclick = () => { P.regions = []; redo(); };
+    right.append(group('Colour regions', P.regions.length ? list : h('p', { class: 'mxs-hint mxs-keep' }, 'Nothing painted yet. Add a region: later ones paint over earlier ones.'), kinds, P.regions.length ? h('div', { class: 'mxs-btnrow' }, clear) : null,
+      h('p', { class: 'mxs-hint mxs-keep' }, `Heights are in mm from the bottom of the ${d.family === 'coaster' ? 'plate' : 'piece'}. Painting follows the real surface, so stripes, relief and layers stay exact at any detail.`)));
+  }
+
   /** Modeller: file format, what to include, and the download. */
   function exportGroup() {
     const d = D(), coaster = d.family === 'coaster' && !!d.coaster;
@@ -729,7 +786,9 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     for (const f of FORMATS) { const b = h('button', { class: `mxs-chip${S.fmt === f.id ? ' on' : ''}`, title: f.hint }, h('span', {}, f.label)); b.onclick = () => { S.fmt = f.id; persist(); renderPanel(); }; fmts.append(b); }
     const parts = coaster ? select<ExportScope>([['all', d.coaster!.caseOn ? `Whole set (case + ${d.coaster!.count} plates)` : `All ${d.coaster!.count} plates`], ['plate', 'One plate'], ...(d.coaster!.caseOn ? [['case', 'Case only'] as [ExportScope, string]] : [])], () => (d.coaster!.caseOn || S.scope !== 'case' ? S.scope : 'all'), (v) => { S.scope = v; persist(); }) : null;
     const fmt = FORMATS.find((f) => f.id === S.fmt)!;
-    return group('Export', fmts, h('p', { class: 'mxs-hint mxs-keep' }, fmt.hint),
+    const painted = paintActive(d);
+    return group('Export', fmts, h('p', { class: 'mxs-hint mxs-keep' }, painted && S.fmt === '3mf' ? `Colours are kept: ${slotsUsed(d)} filament${slotsUsed(d) > 1 ? 's' : ''} in the 3MF, opened in Bambu Studio or Orca with the colours on the model.` : fmt.hint),
+      painted && S.fmt !== '3mf' ? h('p', { class: 'mxs-hint mxs-amber mxs-keep' }, 'This format has no colours. Choose 3MF to keep them.') : null,
       parts ? row('Include', parts, S.fmt === '3mf' || S.fmt === 'obj' || S.fmt === 'amf' ? 'Each part is its own object in the file.' : 'STL and PLY put every part in one mesh.') : null,
       isStandPart(d) ? h('p', { class: 'mxs-hint mxs-keep' }, 'Exporting the stand. Switch to the shade under Lamp fitting to export that.') : null,
       exportB,

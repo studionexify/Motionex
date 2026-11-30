@@ -8,6 +8,7 @@ import { caseMesh, plateMesh } from './coaster';
 import { makeInner, surfaceParts, type Design } from './design';
 import { isStandPart, seatOf } from './fitting';
 import { buildStand, standSoup } from './stand';
+import { paintActive, triangleSlots, type PartRange } from './paint';
 
 export type MeshQuality = 'quick' | 'view' | 'export';
 const SPEC: Record<MeshQuality, { relief: number; plainRow: number; minCols: number; maxVerts: number; snap: boolean; levels?: number[]; finest: number; perFeature: number; smooth?: boolean }> = {
@@ -58,9 +59,11 @@ export interface BuiltMesh {
   src: Uint32Array;
   outer: { rows: number; cols: number; pos: Float32Array }; inner: { rows: number; cols: number };
   triangles: number;
+  /** Printed parts in this mesh (coaster plates and case, stand); absent = one piece. */
+  ranges?: PartRange[];
 }
 
-export interface CoasterPart { name: string; pos: Float32Array; idx: Uint32Array }
+export interface CoasterPart { name: string; pos: Float32Array; idx: Uint32Array; dx: number; dy: number }
 /** Coaster set as separate parts (case floor + wall, then each plate laid out beside it). */
 function coasterParts(d: Design, q: MeshQuality): CoasterPart[] {
   const c = d.coaster!;
@@ -74,7 +77,7 @@ function coasterParts(d: Design, q: MeshQuality): CoasterPart[] {
   return parts.map((p) => {
     const pos = new Float32Array(p.pos.length);
     for (let k = 0; k < p.pos.length; k += 3) { pos[k] = p.pos[k] + p.dx; pos[k + 1] = p.pos[k + 1] + p.dy; pos[k + 2] = p.pos[k + 2]; }
-    return { name: p.name, pos, idx: Uint32Array.from(p.idx) };
+    return { name: p.name, pos, idx: Uint32Array.from(p.idx), dx: p.dx, dy: p.dy };
   });
 }
 
@@ -84,13 +87,16 @@ function buildCoaster(d: Design, q: MeshQuality): BuiltMesh {
   let nv = 0, ni = 0; for (const p of parts) { nv += p.pos.length / 3; ni += p.idx.length; }
   const pos = new Float32Array(nv * 3), idx = new Uint32Array(ni);
   let ov = 0, oi = 0;
+  const ranges: PartRange[] = [];
   for (const p of parts) {
     pos.set(p.pos, ov * 3);
+    const t0 = oi / 3;
     for (const i of p.idx) idx[oi++] = i + ov;
     ov += p.pos.length / 3;
+    ranges.push({ part: p.name, from: t0, to: oi / 3, ox: p.dx, oy: p.dy });
   }
   const { position, normal } = creasedNormals(pos, idx, Math.cos((25 * Math.PI) / 180));
-  return { position, normal, src: new Uint32Array(idx.length), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: idx.length / 3 };
+  return { position, normal, src: new Uint32Array(idx.length), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: idx.length / 3, ranges };
 }
 
 /** The stand of a table shade as a mesh (print orientation: deck down). */
@@ -99,7 +105,7 @@ function standMesh(d: Design): BuiltMesh | null {
   const soup = standSoup(m), n = soup.length / 3, idx = new Uint32Array(n);
   for (let k = 0; k < n; k++) idx[k] = k;
   const { position, normal } = creasedNormals(soup, idx, Math.cos((25 * Math.PI) / 180));
-  return { position, normal, src: new Uint32Array(position.length / 3), outer: { rows: 1, cols: 1, pos: new Float32Array(12) }, inner: { rows: 1, cols: 1 }, triangles: position.length / 9 };
+  return { position, normal, src: new Uint32Array(position.length / 3), outer: { rows: 1, cols: 1, pos: new Float32Array(12) }, inner: { rows: 1, cols: 1 }, triangles: position.length / 9, ranges: [{ part: 'stand', from: 0, to: position.length / 9, ox: 0, oy: 0 }] };
 }
 
 export function buildMesh(d: Design, q: MeshQuality): BuiltMesh {
@@ -218,17 +224,32 @@ function creasedNormals(pos: Float32Array, idx: Uint32Array, cosCrease: number) 
 }
 
 /** What an export writes: one or more named solids as triangle soup (9 floats per triangle), in mm, z up. */
-export interface ExportSolid { name: string; soup: Float32Array }
-/** The piece split into its printable solids (a coaster set gives the case and every plate). */
+export interface ExportSolid {
+  name: string; soup: Float32Array;
+  /** Printed part this is ('piece', 'stand', 'plate-2', 'case-wall'). */
+  part: string;
+  /** Palette slot (1-based) of every triangle, when the piece is painted. */
+  slots?: Uint8Array;
+}
 export type ExportScope = 'all' | 'plate' | 'case';
-export function exportSolids(d: Design, scope: ExportScope = 'all'): ExportSolid[] {
+/** The piece split into its printable solids (a coaster set gives the case and every plate). */
+export function exportSolids(d: Design, scope: ExportScope = 'all', q: MeshQuality = 'export'): ExportSolid[] {
+  const paint = (soup: Float32Array, r: PartRange) => (paintActive(d) ? triangleSlots(d, soup, [{ ...r, from: 0, to: soup.length / 9 }]) : undefined);
   if (d.family === 'coaster' && d.coaster) {
     const keep = (n: string) => scope === 'all' || (scope === 'case' ? n.startsWith('case') : n === 'plate-1');
-    return coasterParts(d, 'export').filter((p) => keep(p.name)).map((p) => {
+    return coasterParts(d, q).filter((p) => keep(p.name)).map((p) => {
       const soup = new Float32Array(p.idx.length * 3);
       for (let k = 0; k < p.idx.length; k++) { const v = p.idx[k] * 3; soup[k * 3] = p.pos[v]; soup[k * 3 + 1] = p.pos[v + 1]; soup[k * 3 + 2] = p.pos[v + 2]; }
-      return { name: p.name, soup };
+      return { name: p.name, part: p.name, soup, slots: paint(soup, { part: p.name, from: 0, to: 0, ox: p.dx, oy: p.dy }) };
     });
   }
-  return [{ name: isStandPart(d) ? 'stand' : (d.name || 'piece'), soup: buildMesh(d, 'export').position }];
+  const stand = isStandPart(d), soup = buildMesh(d, q).position, part = stand ? 'stand' : 'piece';
+  return [{ name: stand ? 'stand' : (d.name || 'piece'), part, soup, slots: paint(soup, { part, from: 0, to: 0, ox: 0, oy: 0 }) }];
+}
+
+/** Slot of every triangle of a built (view) mesh; null when nothing is painted. */
+export function meshSlots(d: Design, m: BuiltMesh): Uint8Array | null {
+  if (!paintActive(d)) return null;
+  const ranges = m.ranges ?? [{ part: isStandPart(d) ? 'stand' : 'piece', from: 0, to: m.position.length / 9, ox: 0, oy: 0 }];
+  return triangleSlots(d, m.position, ranges);
 }

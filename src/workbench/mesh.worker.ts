@@ -6,7 +6,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
   try {
     if (kind === 'stl') { const b = meshToStl(buildMesh(design, 'export')); (self as any).postMessage({ id, ok: true, stl: b }, [b]); return; }
     if (kind === 'file') {
-      const f = await writeModel(exportSolids(design, e.data.scope), e.data.format ?? 'stl', e.data.base ?? 'model');
+      const f = await writeModel(exportSolids(design, e.data.scope), e.data.format ?? 'stl', e.data.base ?? 'model', design.paint ? { palette: design.paint.palette } : undefined);
       (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
     }
     const m = buildMesh(design, quality);
