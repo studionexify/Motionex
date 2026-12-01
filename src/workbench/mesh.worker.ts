@@ -4,7 +4,7 @@ import { isCadFormat, writeModel, type ModelFormat } from '../io/modelexport';
 import { writeStep } from '../io/step';
 import { cadSolids } from './cadbuild';
 import { kernelLoaded, loadKernel, type Kernel } from '../cad/kernel';
-import { cadBuiltMesh, cadExportSolids, cadStepBytes } from '../cad/builtCad';
+import { cadBuiltMesh, cadExportSolids, cadStepBytes, cadUnsupported } from '../cad/builtCad';
 let K: Kernel | null = null;
 self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope }>) => {
   const { id, kind, design, quality = 'view', key = '' } = e.data;
@@ -12,11 +12,13 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
     if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
     if (kind === 'cad') {
       if (!K) throw new Error('CAD kernel not loaded');
+      const why = cadUnsupported(K, design);
+      if (why) { (self as any).postMessage({ id, ok: false, kind: 'cad', unsupported: true, error: why, q: 'cad', key }); return; }
       const t0 = performance.now(), m = cadBuiltMesh(K, design, 'view');
       (self as any).postMessage({ id, ok: true, kind: 'cad', mesh: m, q: 'cad', key, ms: Math.round(performance.now() - t0) }, [m.position.buffer, m.normal.buffer, m.src.buffer, m.outer.pos.buffer, m.edges.buffer]); return;
     }
     if (kind === 'stl') { const b = meshToStl(buildMesh(design, 'export')); (self as any).postMessage({ id, ok: true, stl: b }, [b]); return; }
-    if (kind === 'file' && K && design.family === 'coaster' && design.coaster) {
+    if (kind === 'file' && K && design.family === 'coaster' && design.coaster && !cadUnsupported(K, design)) {
       const base = e.data.base ?? 'model', fmt = e.data.format ?? 'stl';
       const f = isCadFormat(fmt)
         ? { name: `${base}.step`, data: await cadStepBytes(K, design, e.data.scope ?? 'all'), mime: 'model/step' }

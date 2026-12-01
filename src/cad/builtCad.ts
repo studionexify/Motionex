@@ -28,6 +28,9 @@ function placed(d: Design, parts: CadPart[], q: TessQuality): Placed[] {
   return out;
 }
 
+/** null when this design's pattern has no exact CAD form yet (then the old tessellated path is used and the page says so). */
+export function cadUnsupported(K: Kernel, d: Design): string | null { const set = coasterSolids(K, d, 1); return set.supported ? null : set.reason ?? 'pattern not supported yet'; }
+
 export function cadBuiltMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & { edges: Float32Array; cad: unknown } {
   const set = coasterSolids(K, d, q === 'view' ? 1 : d.coaster!.count), pl = placed(d, set.parts, q);
   let nt = 0, ne = 0; for (const p of pl) { nt += p.idx.length / 3; ne += p.edges.length; }

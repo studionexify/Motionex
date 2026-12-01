@@ -10,6 +10,7 @@ import { PATTERNS } from '../workbench/reliefs';
 import type { Kernel } from './kernel';
 import { loopWire, offsetPolygon, polygonOf, type Loop, type P2 } from './curves';
 import { offsetLoopOf, outlineLoop } from './outline';
+import { offsetLoop } from './offset';
 import { loopPoints, polyArea, traceRegion } from './trace';
 
 type Shape = ReturnType<Kernel['makeBaseBox']>;
@@ -48,7 +49,8 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   const cell = c.diameter / Math.max(1, Math.round(rl.count)), pat = planarPattern(rl, cell), g = pat.geo, p = rl.kind === 'image' ? null : PATTERNS.find((x) => x.id === rl.kind);
   const unsupported = (reason: string) => { report.supported = false; report.reason = reason; report.ms = performance.now() - t0; return { solid: body, report }; };
   if (!g || !g.sharp || g.hybrid || !p) return unsupported(!g ? 'smooth relief (fitted surface, later phase)' : 'hybrid or image relief');
-  if (Math.abs(g.base) > 0.06) return unsupported('raised base level');   // base is a histogram-bucket centre: ~0 means flat
+  const base = g.base < 0.06 ? 0 : g.base;   // base is a histogram-bucket centre: ~0 means flat
+  if (base > 0 && c.mode === 'through') return unsupported('stepped pattern cut through');
   const through = c.mode === 'through', bev = pat.bev, dep = Math.min(rl.depth, through ? T : c.mode === 'deboss' ? T - 0.8 : 6);
   const R = c.diameter / 2 * 1.08, win = R / cell + 1.2, seed = pat.seed, invert = !!rl.invert;
   const sh = rl.sharp ?? 1;
@@ -56,20 +58,25 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   const res = Math.max(32, Math.min(96, Math.ceil(cell / 0.25)));
   const tools: { solid: Shape; pts: P2[] }[] = [];
   const mm = (lp: Loop) => scaleLoop(lp, cell);
+  // stepped patterns: the whole relief area first sits at the base level, then every level rises (or sinks) from the one below
+  let hBefore = base;
+  const sign = c.mode === 'deboss' ? -1 : 1;
   g.levels.forEach((lv, li) => {
     const iso = invert ? -(lv.iso ?? 0.5) : (lv.iso ?? 0.5);
     const loops = traceRegion(field, { u0: -win, u1: win, v0: -win, v1: win, res, iso, tol: 1e-4 / cell });
     lap('trace'); report.levels++; report.loops += loops.length;
-    const step = Math.abs(lv.step - 1) < 0.04 ? 1 : lv.step, depL = dep * Math.min(1, step);   // plateau heights come from histogram buckets: ≈1 means a full step
+    const step = Math.abs(lv.step - 1) < 0.04 ? 1 : lv.step, hAfter = hBefore + step;   // plateau heights come from histogram buckets: ≈1 means a full step
+    const zFrom = T + sign * dep * hBefore, zTo = T + sign * dep * hAfter; hBefore = hAfter;
     void li;
     for (const reg of regions(loops)) {
-      const z0 = T, z1 = c.mode === 'deboss' ? T - depL : T + depL;
+      const z0 = zFrom, z1 = zTo;
       if (through) {
         const face = K.makeFace(loopWire(K, mm(reg.outer), -1), reg.holes.map((h) => loopWire(K, mm(h), -1)));
         tools.push({ solid: K.basicFaceExtrusion(face, new K.Vector([0, 0, T + 2])) as Shape, pts: loopPoints(mm(reg.outer), 4) }); continue;
       }
       // wall of the pocket/boss: ruled between the region grown by half the bevel (at the plate surface) and shrunk by half (at the floor/top)
-      const off = (lp: Loop, z: number, d: number, hole: boolean) => { const w: any = (loopWire(K, mm(lp), z) as any).offset2D(hole ? -d : d, 'intersection'); return Array.isArray(w) ? w[0] : w; };   // eslint-disable-line @typescript-eslint/no-explicit-any
+      // both offsets come from the same loop analytically (offset.ts), so they have the same edges and loft cleanly
+      const off = (lp: Loop, z: number, d: number, hole: boolean) => loopWire(K, offsetLoop(mm(lp), hole ? -d : d), z);
       const polyO = polygonOf(mm(reg.outer)), polyH = reg.holes.map((h) => polygonOf(mm(h)));
       if (polyO && polyH.every(Boolean)) {
         // straight-edged region: exact mitred offsets and planar faces
@@ -79,6 +86,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
       }
       try {
         let solid = K.loft([off(reg.outer, z0, bev / 2, false), off(reg.outer, z1, -bev / 2, false)], { ruled: true }) as Shape;
+        if (!(K.measureVolume(solid) > 0)) throw new Error('bad loft');
         for (const h of reg.holes) solid = solid.cut(K.loft([off(h, z0, bev / 2, true), off(h, z1, -bev / 2, true)], { ruled: true }) as Shape);
         tools.push({ solid, pts: loopPoints(mm(reg.outer), 4) });
       } catch {
@@ -89,6 +97,12 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
     }
   });
   lap('tools');
+  if (base > 0) {
+    const inset = K.makeFace(offsetOutline(K, c, c.mode === 'deboss' ? T - dep * base : T, -c.border));
+    const slab = K.basicFaceExtrusion(inset, new K.Vector([0, 0, c.mode === 'deboss' ? dep * base + 1 : dep * base])) as Shape;
+    body = c.mode === 'deboss' ? body.cut(slab as never) as Shape : body.fuse(slab as never) as Shape;
+    lap('base');
+  }
   if (tools.length) {
     // relief stops at the plain border: tools that stay clear of it are used as they are, the few that reach it are trimmed to the outline pulled in by `border`
     const ol = loopPoints(outline, 24);

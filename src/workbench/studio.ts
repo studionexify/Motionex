@@ -203,8 +203,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const cadNote = h('div', { class: 'mxs-cadnote', hidden: '' });
   view.onCadStatus = (st, info) => {
     cadNote.hidden = st === 'idle';
-    cadNote.className = `mxs-cadnote ${st}`;
-    cadNote.textContent = st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the quick preview; STEP uses the simplified solid.` : '';
+    cadNote.className = `mxs-cadnote ${st === 'unsupported' ? 'failed' : st}`;
+    cadNote.textContent = st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'unsupported' ? `No exact CAD form for this pattern yet (${info ?? ''}). Showing the quick preview; export uses the simplified solid.` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the quick preview; STEP uses the simplified solid.` : '';
   };
   const estCard = h('div', { class: 'mxs-est' });
   const viewBar = h('div', { class: 'mxs-viewbar' });

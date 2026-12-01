@@ -146,7 +146,7 @@ export class StudioView {
   /** The CAD kernel's wasm bytes (the page fetches and unpacks them); null when the kernel is not available. */
   cadWasm: (() => Promise<ArrayBuffer | null>) | null = null;
   /** Tells the page how the exact CAD model is doing. */
-  onCadStatus: ((s: 'building' | 'ready' | 'failed' | 'idle', info?: string) => void) | null = null;
+  onCadStatus: ((s: 'building' | 'ready' | 'failed' | 'unsupported' | 'idle', info?: string) => void) | null = null;
   private cadState: 'none' | 'loading' | 'ready' | 'failed' = 'none';
   private cadBytes: ArrayBuffer | null = null;
   private meshSeq = 0;
@@ -205,8 +205,9 @@ export class StudioView {
     }
     this.worker.onmessage = (e) => {
       this.busy = false;
-      const done = e.data as { id: number; ok: boolean; kind?: string; mesh?: BuiltMesh; q: 'quick' | 'view' | 'cad'; key: string; ms?: number; error?: string };
+      const done = e.data as { id: number; ok: boolean; kind?: string; mesh?: BuiltMesh; q: 'quick' | 'view' | 'cad'; key: string; ms?: number; error?: string; unsupported?: boolean };
       if (done.kind === 'init') { this.cadState = done.ok ? 'ready' : 'failed'; if (!done.ok) this.onCadStatus?.('failed', done.error); }
+      else if (!done.ok && done.unsupported) { if (done.key === this.shapeKey) this.onCadStatus?.('unsupported', done.error); }
       else if (!done.ok) { console.error('mesh worker:', done.error); if (done.q === 'cad' || done.kind === 'cad') { this.onCadStatus?.('failed', done.error); } }
       if (done.ok && done.mesh) { this.take(done.mesh, { q: done.q, key: done.key, seq: done.id }); if (done.q === 'cad') this.onCadStatus?.('ready', `${((done.ms ?? 0) / 1000).toFixed(1)} s`); }
       const next = this.queued; this.queued = null;
