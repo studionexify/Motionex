@@ -5,6 +5,7 @@
 //  • the case: outline offsets, floor, wall, and a parallel-sided finger notch with rounded top corners
 import type { Design } from '../workbench/design';
 import { planarPattern, warpUV, warped } from '../workbench/design';
+import { EXACT_PATTERNS } from './allowed';
 import { caseHeight } from '../workbench/coaster';
 import { PATTERNS } from '../workbench/reliefs';
 import type { Kernel } from './kernel';
@@ -68,7 +69,26 @@ function coneSolid(K: Kernel, c: P2, ra: number, za: number, rb: number, zb: num
 }
 
 /** The plate (origin at its centre, z from 0 up), or null with a reason when the pattern has no exact outline form yet. */
-export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateReport } {
+/** Height-surface grid for sharp patterns: spacing = bevel width × FINE_K, not below FINE_MIN mm. */
+const ENV = (k: string, def: number) => { try { const v = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k]; return v ? Number(v) : def; } catch { return def; } };
+export const FINE_K = ENV('FINE_K', 1), FINE_MIN = ENV('FINE_MIN', 0.6);
+export function buildPlate(K: Kernel, d: Design, force?: 'exact' | 'surface'): { solid: Shape; report: PlateReport } {
+  const rl = d.relief, pattern = rl.kind !== 'smooth' && rl.depth !== 0 && rl.kind !== 'image' && d.coaster!.mode !== 'through';
+  // Patterns the kernel combines as traced outlines keep their sharp, exact edges. Every other pattern (and any edited sharp one) is a fitted height surface:
+  // decided up front, because the sharp route can grind for minutes before it fails. A sharp build that fails quickly falls back to the surface too.
+  const surfaceFirst = pattern && force !== 'exact' && (force === 'surface' || !EXACT_PATTERNS.has(rl.kind) || (warped(rl) && !!planarPattern(rl, 10).geo));
+  if (surfaceFirst) return buildPlateWith(K, d, true);
+  if (!pattern || force === 'exact') return buildPlateWith(K, d, false);
+  try {
+    const r = buildPlateWith(K, d, false);
+    if (r.report.supported) return r;
+  } catch { /* the kernel threw: the surface route below */ }
+  const r = buildPlateWith(K, d, true);
+  (r.report.notes ??= []).push('the traced sharp route failed, so the pattern is a fitted surface');
+  return r;
+}
+
+function buildPlateWith(K: Kernel, d: Design, surface: boolean): { solid: Shape; report: PlateReport } {
   const t0 = performance.now(), c = d.coaster!, rl = d.relief, T = c.thickness;
   const outline = outlineLoop(c);
   let body: Shape = K.basicFaceExtrusion(K.makeFace(loopWire(K, outline, 0)), new K.Vector([0, 0, T])) as Shape;
@@ -80,10 +100,10 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   const cell = c.diameter / Math.max(1, Math.round(rl.count)), pat = planarPattern(rl, cell), g = pat.geo, p = rl.kind === 'image' ? null : PATTERNS.find((x) => x.id === rl.kind);
   const unsupported = (reason: string) => { report.supported = false; report.reason = reason; report.ms = performance.now() - t0; return { solid: body, report }; };
   /** Smooth relief (no sharp edges): a fitted B-spline height surface, intersected with the exact outline. */
-  const smoothPlate = (): { solid: Shape; report: PlateReport } => {
+  const smoothPlate = (fine = false): { solid: Shape; report: PlateReport } => {
     const bev = pat.bev, R = c.diameter / 2 * 1.03, dep = Math.min(rl.depth, c.mode === 'deboss' ? T - 0.8 : 6), sign = c.mode === 'deboss' ? -1 : 1;
     // grid spacing from the pattern's size (≈8 samples per cell): a smooth field is captured by a coarse bicubic surface, and a light surface keeps the kernel's boolean fast
-    const spacing = Math.min(2.5, Math.max(0.8, cell / 8)), nPts = Math.ceil((2 * R) / spacing) + 1, step = (2 * R) / (nPts - 1), ol = loopPoints(outline, 24), ramp = Math.max(bev, spacing * 1.5);
+    const spacing = fine ? Math.max(FINE_MIN, Math.min(1.5, bev * FINE_K)) : Math.min(2.5, Math.max(0.8, cell / 8)), nPts = Math.ceil((2 * R) / spacing) + 1, step = (2 * R) / (nPts - 1), ol = loopPoints(outline, 24), ramp = Math.max(bev, spacing * 1.5);
     const sd = (x: number, y: number) => { let best = Infinity; for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length], ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey || 1e-18, t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / l2)); best = Math.min(best, Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t)); } return inside([x, y], ol) ? -best : best; };
     const grid: HeightGrid = { x0: -R, y0: -R, nx: nPts, ny: nPts, dx: step, dy: step, z: new Float32Array(nPts * nPts) };
     for (let i = 0; i < nPts; i++) for (let j = 0; j < nPts; j++) {
@@ -151,6 +171,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
     return { solid: asSolid(K, plate), report };
   };
   const vec = rl.kind === 'image' ? rl.vec : undefined;
+  if (surface && !vec && rl.kind !== 'image' && c.mode !== 'through') return smoothPlate(true);
   if (vec && rl.invert) return unsupported('inverted imported drawing');
   if (!vec && g && warped(rl)) return unsupported('a sharp-edged pattern cannot be turned or stretched in the exact CAD: use a smooth pattern, or reset the edits');
   if (vec && warped(rl)) return unsupported('an imported drawing cannot be turned, swirled or stretched');

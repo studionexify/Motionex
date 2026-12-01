@@ -214,7 +214,7 @@ export const PATTERNS: Pattern[] = [
     ['plus', 'Plus signs', 14, 1, (u, v) => { const [x, y] = local(u, v); const a = Math.abs(x), b = Math.abs(y); return 1 - ss(-0.02, 0.02, Math.min(Math.max(a - 0.3, b - 0.09), Math.max(b - 0.3, a - 0.09))); }],
     ['star8', 'Eight-point stars', 10, 1, (u, v) => { const [x, y] = local(u, v); const a = Math.abs(x), b = Math.abs(y); return 1 - ss(-0.03, 0.03, Math.min(Math.max(a, b) / 0.3, (a + b) / 0.42) - 1); }],
     ['rosette', 'Six-lobe rosettes', 10, 1, (u, v) => { const [x, y] = local(u, v); const R = 0.44 * (0.45 + 0.55 * Math.abs(Math.cos(3 * Math.atan2(y, x)))); return 1 - ss(-0.02, 0.02, circ(x, y) - R); }],
-    ['sunburst', 'Sunbursts', 10, 1, (u, v) => { const [x, y] = local(u, v); return Math.max(line(radial(x, y, 6), 0.1) * (circ(x, y) < 0.46 ? 1 : 0), 1 - ss(0.07, 0.12, circ(x, y))); }],
+    ['geosun', 'Sunbursts', 10, 1, (u, v) => { const [x, y] = local(u, v); return Math.max(line(radial(x, y, 6), 0.1) * (circ(x, y) < 0.46 ? 1 : 0), 1 - ss(0.07, 0.12, circ(x, y))); }],
     ['wavelines', 'Sine lines', 12, 1, (u, v) => line(fr(v + 0.18 * Math.sin(TAU * u)) - 0.5, 0.3)],
     ['diaglines', 'Diagonal stripes', 12, 1, (u, v) => line(fr(u + v) - 0.5, 0.35)],
     ['dialattice', 'Diagonal lattice', 12, 1, (u, v) => Math.max(line(fr(u + v) - 0.5, 0.12), line(fr(u - v) - 0.5, 0.12))],
