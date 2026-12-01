@@ -8,9 +8,9 @@ const out = page.replace('<!--CSS-->', () => `<style>${css}</style>`).replace('<
 writeFileSync(new URL('modeller.html', d), out);
 console.log(`dist-modeller/modeller.html  ${(out.length / 1048576).toFixed(2)} MB`);
 
-// The CAD kernel's wasm, gzipped, as a separate file next to the page (the page fetches and unpacks it on demand).
+// The CAD kernel's wasm, gzipped (named .gz.wasm because the page host only serves known extensions), as a separate file next to the page (the page fetches and unpacks it on demand).
 import { gzipSync } from 'node:zlib';
 const wasm = readFileSync(new URL('../node_modules/replicad-opencascadejs/dist/replicad_single.wasm', import.meta.url));
 const gz = gzipSync(wasm, { level: 9 });
-writeFileSync(new URL('occt.wasm.gz', d), gz);
-console.log(`dist-modeller/occt.wasm.gz  ${(gz.length / 1048576).toFixed(2)} MB`);
+writeFileSync(new URL('occt.gz.b64.txt', d), gz.toString('base64'));
+console.log(`dist-modeller/occt.gz.b64.txt  ${((gz.length * 4) / 3 / 1048576).toFixed(2)} MB`);

@@ -28,14 +28,16 @@ async function save(name: string, data: Uint8Array) {
   catch (e) { if ((e as { code?: string })?.code === 'declined') throw Object.assign(new Error('declined'), { code: 'declined' }); throw e; }
 }
 
-// The CAD kernel (OpenCascade, 22 MB) ships as a separate gzip file next to the page and is unpacked only when a coaster
+// The CAD kernel (OpenCascade, 22 MB) ships as a separate gzip file (base64 text) next to the page and is unpacked only when a coaster
 // or a CAD export needs it.
 async function cadWasm(): Promise<ArrayBuffer | null> {
   try {
-    const res = await fetch(new URL('occt.wasm.gz', location.href).href);
-    if (!res.ok || !res.body) return null;
-    const out = res.body.pipeThrough(new DecompressionStream('gzip'));
-    return await new Response(out).arrayBuffer();
+    const res = await fetch(new URL('occt.gz.b64.txt', location.href).href);
+    if (!res.ok) return null;
+    const b64 = (await res.text()).trim();
+    // base64 text (an allowed file type on every host) -> gzip bytes -> wasm bytes
+    const gz = await fetch(`data:application/octet-stream;base64,${b64}`);
+    return await new Response(gz.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   } catch { return null; }
 }
 
