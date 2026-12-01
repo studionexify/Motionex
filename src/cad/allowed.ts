@@ -2,7 +2,7 @@
 import type { Design } from '../workbench/design';
 /** Measured on a vase (tests/cad/vsurvey.test.ts): only these fit within 0.01 mm and stay light (plain 0.5 MB, outside ribs 4.6 MB of STEP). Every other relief is 10-80 MB or off by up to 0.3 mm. */
 export const VASE_RELIEFS: string[] = ['smooth', 'ribbed'];
-export const COASTER_PATTERNS: Set<string> | null = null;   // filled in from the survey
+export const COASTER_PATTERNS: Set<string> | null = new Set(["adire","bumps","crosshatch","dimples","doric","herringbone","hexcells","hexdomes","huiwen","icecrack","khatam","kikko","mashrabiya","meander","opus","rinceau","samekomon","sayagata","selbu","smocking","studs","tatewaku","uroko","voronoi","wanzi","wavy","zellige","zulu"]);   // measured: each builds as a valid solid, changes the plate, in under a minute, STEP under 8 MB (tests/cad/survey.test.ts)
 /** A reason when this design's relief is not offered in CAD, else null. */
 export function relieflistAllowed(d: Design): string | null {
   if (d.family === 'coaster') return null;
