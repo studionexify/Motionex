@@ -5,6 +5,7 @@
 import { surfaceGrid, triangulate } from './surfacegrid';
 import { faceMesh } from './tessellate';
 import { caseMesh, plateMesh } from './coaster';
+import { plateHeightMesh } from './coasterPreview';
 import { makeInner, surfaceParts, type Design } from './design';
 import { isStandPart, seatOf } from './fitting';
 import { buildStand, standSoup } from './stand';
@@ -13,8 +14,8 @@ import { paintActive, triangleSlots, type PartRange } from './paint';
 export type MeshQuality = 'quick' | 'view' | 'export';
 const SPEC: Record<MeshQuality, { relief: number; plainRow: number; minCols: number; maxVerts: number; snap: boolean; levels?: number[]; finest: number; perFeature: number; smooth?: boolean }> = {
   // quick: still traced (no staircase), just coarser — the fast preview while editing
-  quick: { relief: 1.0, plainRow: 2.5, minCols: 480, maxVerts: 200_000, snap: true, levels: [0.5], finest: 0.6, perFeature: 2.2, smooth: true },
-  view: { relief: 0.6, plainRow: 1.0, minCols: 1440, maxVerts: 700_000, snap: true, levels: [0.15, 0.85], finest: 0.3, perFeature: 4 },
+  quick: { relief: 1.8, plainRow: 5, minCols: 200, maxVerts: 50_000, snap: true, levels: [0.5], finest: 1.2, perFeature: 2.2, smooth: true },
+  view: { relief: 0.9, plainRow: 1.8, minCols: 720, maxVerts: 300_000, snap: true, levels: [0.15, 0.85], finest: 0.45, perFeature: 3 },
   export: { relief: 0.3, plainRow: 0.6, minCols: 1440, maxVerts: 2_400_000, snap: true, levels: [0.15, 0.85], finest: 0.15, perFeature: 4 },
 };
 
@@ -69,9 +70,10 @@ export interface CoasterPart { name: string; pos: Float32Array; idx: Uint32Array
 /** Coaster set as separate parts (case floor + wall, then each plate laid out beside it). */
 function coasterParts(d: Design, q: MeshQuality): CoasterPart[] {
   const c = d.coaster!;
-  const step = q === 'quick' ? 1.2 : q === 'view' ? 0.6 : 0.22;   // contours are cut exactly at any step
+  const step = q === 'quick' ? 2.4 : q === 'view' ? 0.9 : 0.22;   // contours are cut exactly at any step
   const parts: { name: string; pos: number[]; idx: number[]; dx: number; dy: number }[] = [];
-  const plate = plateMesh(d, step), R = c.diameter / 2, Rc = R + c.gap + c.wall;
+  // looking at the design: a clean polar height-field plate; the planar cutting mesher is kept for 'export' only
+  const plate = q === 'export' ? plateMesh(d, step) : plateHeightMesh(d, q), R = c.diameter / 2, Rc = R + c.gap + c.wall;
   if (c.caseOn) caseMesh(d, step).forEach((m, k) => parts.push({ ...m, name: k ? 'case-wall' : 'case-floor', dx: 0, dy: 0 }));
   const startX = c.caseOn ? Rc + R + 12 : 0;
   const n = q === 'export' ? c.count : 1, perRow = Math.max(1, Math.ceil(Math.sqrt(n)));
@@ -97,7 +99,7 @@ function buildCoaster(d: Design, q: MeshQuality): BuiltMesh {
     ov += p.pos.length / 3;
     ranges.push({ part: p.name, from: t0, to: oi / 3, ox: p.dx, oy: p.dy });
   }
-  const { position, normal } = creasedNormals(pos, idx, Math.cos((25 * Math.PI) / 180));
+  const { position, normal } = creasedNormals(pos, idx, Math.cos((30 * Math.PI) / 180));
   return { position, normal, src: new Uint32Array(idx.length), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: idx.length / 3, ranges };
 }
 

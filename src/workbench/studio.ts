@@ -207,13 +207,11 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   // ── loader: a progress ring in the middle of the stage with the real percentage, what is happening, a time estimate and Cancel
   const NS = 'http://www.w3.org/2000/svg', C = 2 * Math.PI * 54;
   const ldRing = document.createElementNS(NS, 'svg'); ldRing.setAttribute('viewBox', '0 0 140 140'); ldRing.setAttribute('class', 'mxs-ld-ring');
-  ldRing.innerHTML = `<defs><linearGradient id="mxsLd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--mxs-accent)"/><stop offset="1" stop-color="#ffb37a"/></linearGradient></defs>
-    <circle class="ld-track" cx="70" cy="70" r="54"/><circle class="ld-spin" cx="70" cy="70" r="64"/><circle class="ld-bar" cx="70" cy="70" r="54" stroke-dasharray="${C}" stroke-dashoffset="${C}"/>
-    <g class="ld-cutter"><circle cx="70" cy="16" r="5"/></g>`;
+  ldRing.innerHTML = `<circle class="ld-track" cx="70" cy="70" r="54"/><circle class="ld-bar" cx="70" cy="70" r="54" stroke-dasharray="${C}" stroke-dashoffset="${C}"/><g class="ld-cutter"><circle cx="70" cy="16" r="5"/></g>`;
   const ldPct = h('div', { class: 'mxs-ld-pct' }, '0%'), ldLabel = h('div', { class: 'mxs-ld-label' }, 'Preparing'), ldEta = h('div', { class: 'mxs-ld-eta' }, '');
   const ldSteps = h('div', { class: 'mxs-ld-steps' }, ...Array.from({ length: 6 }, () => h('i', {})));
   const ldCancel = h('button', { class: 'mxs-btn mxs-ld-cancel' }, 'Cancel');
-  const loader = h('div', { class: 'mxs-loader', hidden: '', role: 'status', 'aria-live': 'polite' }, h('div', { class: 'mxs-ld-card' }, h('div', { class: 'mxs-ld-wrap' }, ldRing, ldPct), ldLabel, ldSteps, ldEta, ldCancel));
+  const loader = h('div', { class: 'mxs-loader', hidden: '', role: 'status', 'aria-live': 'polite' }, h('div', { class: 'mxs-ld-card' }, h('div', { class: 'mxs-ld-wrap' }, h('div', { class: 'mxs-ld-dash' }), ldRing, ldPct), ldLabel, ldSteps, ldEta, ldCancel));
   let ldTarget = 0, ldShown = 0, ldRaf = 0, ldStart = 0, ldTimer = 0, ldLast = 0, ldIndeterminate = false, ldVisible = false;
   const ldBar = ldRing.querySelector('.ld-bar') as SVGCircleElement, ldCut = ldRing.querySelector('.ld-cutter') as SVGGElement;
   const ldDraw = () => {
@@ -237,7 +235,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (!p) { ldHide(); return; }
     if (!ldStart) { ldStart = performance.now(); ldLast = ldStart; }
     ldLabel.textContent = p.label.endsWith('…') ? p.label : `${p.label}…`;
-    if (p.overall >= 0) { ldIndeterminate = false; if (p.overall > ldTarget || p.overall < ldTarget - 0.3) ldTarget = Math.max(p.overall, 0); ldLast = performance.now(); } else ldIndeterminate = true;
+    if (p.overall >= 0) { ldIndeterminate = false; ldTarget = Math.max(ldTarget, p.overall); ldLast = performance.now(); } else ldIndeterminate = ldTarget <= 0;   // forward only: a stage that restarts never moves the ring back
     if (!ldVisible && !ldTimer) ldTimer = window.setTimeout(ldShow, 350);   // quick builds never flash a loader
   };
   let cadSlow = 0;
@@ -851,7 +849,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       parts ? row('Include', parts, S.fmt === '3mf' || S.fmt === 'obj' || S.fmt === 'amf' || S.fmt === 'step' ? 'Each part is its own object in the file.' : 'STL and PLY put every part in one mesh.') : null,
       isStandPart(d) ? h('p', { class: 'mxs-hint mxs-keep' }, 'Exporting the stand. Switch to the shade under Lamp fitting to export that.') : null,
       exportB,
-      h('p', { class: 'mxs-hint mxs-keep' }, 'Millimetres, z up, the piece standing on z = 0. Built at full quality, so big reliefs can take a few seconds.'));
+      h('p', { class: 'mxs-hint mxs-keep' }, 'Millimetres, z up, the piece standing on z = 0. What you see while editing is a fast preview: the exact CAD model is built when you press Download, which can take a while for detailed reliefs (a progress ring shows how long).'));
   }
   const btn = (label: string, fn: () => void, on = false) => { const b = h('button', { class: `mxs-btn mxs-sm${on ? ' on' : ''}` }, label); b.onclick = fn; return b; };
   const ibtn = (ic: string, label: string, fn: () => void) => { const b = h('button', { class: 'mxs-ib', title: label, 'aria-label': label }, icon(ic, 14)); b.onclick = fn; return b; };

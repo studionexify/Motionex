@@ -159,9 +159,11 @@ export class StudioView {
   private cadJobKey = '';
   private cadTimer = 0;
   private exportCancel: (() => void) | null = null;
+  /** Work-area previews are always the fast mesh; the exact CAD model is built when exporting. (Set true to build it automatically after every edit.) */
+  private autoCad = false;
   private cadAvail() { return !!this.cadWasm && !!this.meshWorker && this.cadState !== 'failed'; }
   /** Coasters and stands are shown only from the exact model; the vase family shows its mesh at once and gains the exact model (true edges) when it is ready. */
-  private cadFirst(d: Design) { return this.cadAvail() && (d.family === 'coaster' || isStandPart(d)); }
+  private cadFirst(d: Design) { return this.autoCad && this.cadAvail() && (d.family === 'coaster' || isStandPart(d)); }
   private cadBytes: ArrayBuffer | null = null;
   private meshSeq = 0;
   private built: BuiltMesh | null = null;
@@ -283,7 +285,7 @@ export class StudioView {
     this.lastApplied = job.seq; this.builtQ = job.q; this.viewKey = job.q === 'quick' ? '' : job.key;
     this.applyMesh(m);
     // coasters: the exact CAD model replaces the quick tessellation once the kernel has built it
-    if (job.q === 'view' && this.design && this.cadAvail() && this.cadSkip !== job.key && this.cancelledKey !== job.key) { const d = this.design, key = job.key; window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'cad', key, seq: ++this.meshSeq }); }, 50); }
+    if (job.q === 'view' && this.autoCad && this.design && this.cadAvail() && this.cadSkip !== job.key && this.cancelledKey !== job.key) { const d = this.design, key = job.key; window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'cad', key, seq: ++this.meshSeq }); }, 50); }
   }
   /** Lamp holder and bulb, see-through and never printed: shows that the chosen bulb really fits. */
   private ghost: THREE.Group | null = null;
