@@ -47,12 +47,30 @@ export function tessellate(shape: Shape, q: TessQuality): Tess {
   const groups = me.faceGroups as { start: number; count: number }[], faceStart = new Uint32Array(groups.length + 1), faceZ = new Float32Array(groups.length);
   groups.forEach((g, i) => { faceStart[i] = g.start; let zmax = -Infinity; for (let t = g.start; t < g.start + g.count; t++) zmax = Math.max(zmax, me.vertices[me.triangles[t] * 3 + 2]); faceZ[i] = zmax; });
   faceStart[groups.length] = me.triangles.length;
-  const lines = ed.lines as number[], seg = new Float32Array((lines.length / 3 - 1) * 6);
-  // meshEdges returns polylines concatenated per edge: pair consecutive points inside each edge group
-  const eg = ed.edgeGroups as { start: number; count: number }[]; let o = 0;
+  // B-rep edges, but only where they are visible creases or boundaries: an edge between two faces that continue smoothly
+  // (one curve split into several pieces) is not drawn, so a smooth wall shows no seams.
+  const lines = ed.lines as number[], eg = ed.edgeGroups as { start: number; count: number }[];
+  const verts = me.vertices as number[], norms = me.normals as number[], cell = 0.4, grid = new Map<string, number[]>();
+  const faceOfVert = new Int32Array(verts.length / 3);
+  groups.forEach((g, fi) => { for (let t2 = g.start; t2 < g.start + g.count; t2++) faceOfVert[me.triangles[t2]] = fi; });
+  for (let v = 0; v < verts.length / 3; v++) { const k = `${Math.floor(verts[v * 3] / cell)},${Math.floor(verts[v * 3 + 1] / cell)},${Math.floor(verts[v * 3 + 2] / cell)}`; (grid.get(k) ?? grid.set(k, []).get(k)!).push(v); }
+  const crease = (px: number, py: number, pz: number): boolean => {
+    const best = new Map<number, { d: number; v: number }>(), cx = Math.floor(px / cell), cy = Math.floor(py / cell), cz = Math.floor(pz / cell);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) for (const v of grid.get(`${cx + i},${cy + j},${cz + k}`) ?? []) {
+      const d = Math.hypot(verts[v * 3] - px, verts[v * 3 + 1] - py, verts[v * 3 + 2] - pz), f = faceOfVert[v], cur = best.get(f);
+      if (d < 0.35 && (!cur || d < cur.d)) best.set(f, { d, v });
+    }
+    const near = [...best.values()].sort((x, y) => x.d - y.d);
+    if (near.length < 2) return true;                                   // boundary of a single face
+    const a = near[0].v * 3, b = near[1].v * 3, dot = norms[a] * norms[b] + norms[a + 1] * norms[b + 1] + norms[a + 2] * norms[b + 2];
+    return dot < Math.cos((12 * Math.PI) / 180);
+  };
   const out: number[] = [];
-  for (const g of eg) for (let i = g.start; i + 1 < g.start + g.count; i++) out.push(lines[i * 3], lines[i * 3 + 1], lines[i * 3 + 2], lines[i * 3 + 3], lines[i * 3 + 4], lines[i * 3 + 5]);
-  void o; void seg;
+  for (const g of eg) {
+    const mid = g.start + (g.count >> 1);
+    if (!crease(lines[mid * 3], lines[mid * 3 + 1], lines[mid * 3 + 2])) continue;
+    for (let i = g.start; i + 1 < g.start + g.count; i++) out.push(lines[i * 3], lines[i * 3 + 1], lines[i * 3 + 2], lines[i * 3 + 3], lines[i * 3 + 4], lines[i * 3 + 5]);
+  }
   const t: Tess = { pos: Float32Array.from(me.vertices), normal: Float32Array.from(me.normals), idx: Uint32Array.from(me.triangles), edges: Float32Array.from(out), faceStart, faceZ };
   m.set(q, t); return t;
 }

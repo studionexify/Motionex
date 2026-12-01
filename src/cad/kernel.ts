@@ -11,7 +11,15 @@ let ready: Promise<Kernel> | null = null;
 export function loadKernel(wasm: ArrayBuffer | Uint8Array): Promise<Kernel> {
   ready ??= (async () => {
     const bytes = wasm instanceof Uint8Array ? wasm : new Uint8Array(wasm);
-    const oc = await (opencascade as unknown as (o: object) => Promise<unknown>)({ wasmBinary: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+    // The loader only knows how to fetch its wasm by URL. In a browser (page or worker) the unpacked bytes get a temporary blob URL;
+    // in node the loader reads the file itself, so tests pass a path-based locateFile through `locate`.
+    const browser = typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== 'undefined' || typeof (globalThis as { document?: unknown }).document !== 'undefined';
+    let url: string | null = null;
+    const opts: Record<string, unknown> = browser
+      ? { locateFile: () => (url ??= URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/wasm' }))) }
+      : { wasmBinary: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+    const oc = await (opencascade as unknown as (o: object) => Promise<unknown>)(opts);
+    if (url) URL.revokeObjectURL(url);
     R.setOC(oc as never);
     return R;
   })();

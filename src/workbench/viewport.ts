@@ -143,6 +143,12 @@ export class StudioView {
   /** Background mesh builder (Web Worker) for the full-quality mesh; without one it builds here. */
   meshWorker: (() => Worker) | null = null;
   private worker: Worker | null = null;
+  /** The CAD kernel's wasm bytes (the page fetches and unpacks them); null when the kernel is not available. */
+  cadWasm: (() => Promise<ArrayBuffer | null>) | null = null;
+  /** Tells the page how the exact CAD model is doing. */
+  onCadStatus: ((s: 'building' | 'ready' | 'failed' | 'idle', info?: string) => void) | null = null;
+  private cadState: 'none' | 'loading' | 'ready' | 'failed' = 'none';
+  private cadBytes: ArrayBuffer | null = null;
   private meshSeq = 0;
   private built: BuiltMesh | null = null;
   /** Show the piece. Meshes are built in the background (when a worker is available): a light traced
@@ -150,9 +156,9 @@ export class StudioView {
    *  and changes that don't touch the shape (colour) never rebuild. */
   private shapeKey = '';
   private busy = false;
-  private queued: { d: Design; q: 'quick' | 'view'; key: string; seq: number } | null = null;
+  private queued: { d: Design; q: 'quick' | 'view' | 'cad'; key: string; seq: number } | null = null;
   private lastApplied = 0;
-  private builtQ: 'quick' | 'view' | null = null;
+  private builtQ: 'quick' | 'view' | 'cad' | null = null;
   /** shape key of the full-quality mesh on screen */
   private viewKey = '';
   private idle = 0;
@@ -183,7 +189,8 @@ export class StudioView {
     this.request({ d, q: 'quick', key, seq });
     if (!quick) this.idle = window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'view', key, seq: ++this.meshSeq }); }, 350);
   }
-  private request(job: { d: Design; q: 'quick' | 'view'; key: string; seq: number }) {
+  private request(job: { d: Design; q: 'quick' | 'view' | 'cad'; key: string; seq: number }) {
+    if (job.q === 'cad' && (!this.meshWorker || !this.cadWasm || this.cadState === 'failed' || job.d.family !== 'coaster')) return;
     if (!this.meshWorker) {
       // no worker (single-page build): quick preview now, full quality only after a longer pause
       if (job.q === 'quick') this.take(buildMesh(job.d, 'quick'), job);
@@ -198,18 +205,37 @@ export class StudioView {
     }
     this.worker.onmessage = (e) => {
       this.busy = false;
-      const done = e.data as { id: number; ok: boolean; mesh?: BuiltMesh; q: 'quick' | 'view'; key: string };
-      if (!done.ok) console.error('mesh worker:', (done as { error?: string }).error);
-      if (done.ok && done.mesh) this.take(done.mesh, { q: done.q, key: done.key, seq: done.id });
+      const done = e.data as { id: number; ok: boolean; kind?: string; mesh?: BuiltMesh; q: 'quick' | 'view' | 'cad'; key: string; ms?: number; error?: string };
+      if (done.kind === 'init') { this.cadState = done.ok ? 'ready' : 'failed'; if (!done.ok) this.onCadStatus?.('failed', done.error); }
+      else if (!done.ok) { console.error('mesh worker:', done.error); if (done.q === 'cad' || done.kind === 'cad') { this.onCadStatus?.('failed', done.error); } }
+      if (done.ok && done.mesh) { this.take(done.mesh, { q: done.q, key: done.key, seq: done.id }); if (done.q === 'cad') this.onCadStatus?.('ready', `${((done.ms ?? 0) / 1000).toFixed(1)} s`); }
       const next = this.queued; this.queued = null;
       if (next && next.key === this.shapeKey) this.request(next);
     };
+    if (job.q === 'cad') {
+      if (this.cadState !== 'ready') {
+        // start the kernel in the worker first, then run this job
+        this.onCadStatus?.('building');
+        this.queued = job; this.cadState = 'loading';
+        const w = this.worker;
+        void (this.cadBytes ? Promise.resolve(this.cadBytes) : this.cadWasm!()).then((b) => {
+          if (!b) throw new Error('CAD kernel file not found');
+          this.cadBytes = b; w.postMessage({ id: -5, kind: 'init', wasm: b.slice(0) });
+        }).catch((err) => { this.cadState = 'failed'; this.busy = false; this.onCadStatus?.('failed', String(err?.message ?? err)); this.queued = null; });
+        return;
+      }
+      this.onCadStatus?.('building');
+      this.worker.postMessage({ id: job.seq, kind: 'cad', key: job.key, design: JSON.parse(JSON.stringify(job.d)) });
+      return;
+    }
     this.worker.postMessage({ id: job.seq, kind: 'view', quality: job.q, key: job.key, design: JSON.parse(JSON.stringify(job.d)) });
   }
-  private take(m: BuiltMesh, job: { q: 'quick' | 'view'; key: string; seq: number }) {
+  private take(m: BuiltMesh, job: { q: 'quick' | 'view' | 'cad'; key: string; seq: number }) {
     if (job.seq < this.lastApplied) return;                          // something newer is already shown
-    this.lastApplied = job.seq; this.builtQ = job.q; this.viewKey = job.q === 'view' ? job.key : '';
+    this.lastApplied = job.seq; this.builtQ = job.q; this.viewKey = job.q === 'quick' ? '' : job.key;
     this.applyMesh(m);
+    // coasters: the exact CAD model replaces the quick tessellation once the kernel has built it
+    if (job.q === 'view' && this.design?.family === 'coaster' && this.meshWorker && this.cadWasm && this.cadState !== 'failed') { const d = this.design, key = job.key; window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'cad', key, seq: ++this.meshSeq }); }, 50); }
   }
   /** Lamp holder and bulb, see-through and never printed: shows that the chosen bulb really fits. */
   private ghost: THREE.Group | null = null;
@@ -239,11 +265,21 @@ export class StudioView {
   /** Model file (STL, 3MF, OBJ, PLY, AMF) at export quality (in the background when possible). */
   exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all'): Promise<ExportFile> {
     if (!this.meshWorker) return isCadFormat(format) ? Promise.resolve({ name: `${base}.step`, data: writeStep(cadSolids(d, scope), base), mime: 'model/step' }) : writeModel(exportSolids(d, scope), format, base, d.paint ? { palette: d.paint.palette } : undefined);
-    const w = this.meshWorker();
+    const w = this.meshWorker(), cad = d.family === 'coaster' && !!this.cadWasm && this.cadState !== 'failed';
     return new Promise((ok, no) => {
-      w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.file); else no(new Error(e.data.error)); };
       w.onerror = (e) => { w.terminate(); no(new Error(e.message || 'Export failed')); };
-      w.postMessage({ id: -1, kind: 'file', design: JSON.parse(JSON.stringify(d)), format, base, scope });
+      const send = () => {
+        w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.file); else no(new Error(e.data.error)); };
+        w.postMessage({ id: -1, kind: 'file', design: JSON.parse(JSON.stringify(d)), format, base, scope });
+      };
+      if (!cad) { send(); return; }
+      // the exact CAD model is built by the kernel in this worker: start it, then export
+      void (this.cadBytes ? Promise.resolve(this.cadBytes) : this.cadWasm!()).then((b) => {
+        if (!b) { send(); return; }
+        this.cadBytes = b;
+        w.onmessage = (e) => { if (!e.data.ok) { this.cadState = 'failed'; } send(); };
+        w.postMessage({ id: -6, kind: 'init', wasm: b.slice(0) });
+      }).catch(() => send());
     });
   }
   private applyMesh(m: BuiltMesh) {
@@ -255,8 +291,15 @@ export class StudioView {
     geo.computeBoundingSphere();
     if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = geo; }
     else {
-      this.mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide }));
+      this.mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       this.scene.add(this.mesh);
+    }
+    // true B-rep edges of the CAD model, drawn as lines over the shaded faces
+    if (this.edgeLines) { this.scene.remove(this.edgeLines); this.edgeLines.geometry.dispose(); this.edgeLines = null; }
+    if (m.edges && m.edges.length) {
+      const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(m.edges, 3));
+      this.edgeLines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x4a4f58, transparent: true, opacity: 0.55 }));
+      this.edgeLines.visible = this.showModel; this.scene.add(this.edgeLines);
     }
     this.mesh.visible = this.showModel;
     this.paintMesh();
@@ -342,6 +385,7 @@ export class StudioView {
   private fitDist() { const h = this.height, r = this.gridSize / 2, t = Math.tan((this.camera.fov * Math.PI) / 360), byHeight = Math.max(h * 1.15, r * 2.3) / t * 0.62, byWidth = (r * 2.3) / (t * Math.min(1, this.camera.aspect)) * 0.62; return Math.max(byHeight, byWidth); }
   centerX = 0;
   private lastFamily = '';
+  private edgeLines: THREE.LineSegments | null = null;
   private touched = false;
   fit() { this.controls.set(new THREE.Vector3(this.centerX, 0, this.height * 0.5), this.centerX ? this.gridSize * 1.5 : this.fitDist(), -60, this.centerX ? 40 : 25); }
   home() { this.controls.target.set(this.centerX, 0, this.height * 0.5); this.controls.dist = this.centerX ? this.gridSize * 1.5 : this.fitDist(); this.controls.look(-60, 25); }

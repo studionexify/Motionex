@@ -412,3 +412,9 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
   .mxs-name { width: 130px; }
   .mxs-est { display: none; }
 }
+
+.mxs-cadnote { position: absolute; top: 40px; left: 12px; max-width: min(520px, calc(100% - 24px)); font-size: 11px; color: var(--mxs-muted); background: var(--mxs-panel); border: 1px solid var(--mxs-line); padding: 3px 8px; border-radius: 6px; }
+.mxs-cadnote.ready { color: #2f8f4e; }
+.mxs-cadnote.failed { color: #b45309; background: var(--mxs-warn-bg); }
+.mxs-cadnote.building::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; border: 2px solid var(--mxs-accent); border-right-color: transparent; animation: mxs-spin .8s linear infinite; vertical-align: -1px; }
+@keyframes mxs-spin { to { transform: rotate(360deg); } }

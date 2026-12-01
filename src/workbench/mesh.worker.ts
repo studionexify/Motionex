@@ -3,16 +3,34 @@ import { buildMesh, exportSolids, meshToStl, type ExportScope } from './meshbuil
 import { isCadFormat, writeModel, type ModelFormat } from '../io/modelexport';
 import { writeStep } from '../io/step';
 import { cadSolids } from './cadbuild';
-self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file'; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope }>) => {
+import { kernelLoaded, loadKernel, type Kernel } from '../cad/kernel';
+import { cadBuiltMesh, cadExportSolids, cadStepBytes } from '../cad/builtCad';
+let K: Kernel | null = null;
+self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope }>) => {
   const { id, kind, design, quality = 'view', key = '' } = e.data;
   try {
+    if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
+    if (kind === 'cad') {
+      if (!K) throw new Error('CAD kernel not loaded');
+      const t0 = performance.now(), m = cadBuiltMesh(K, design, 'view');
+      (self as any).postMessage({ id, ok: true, kind: 'cad', mesh: m, q: 'cad', key, ms: Math.round(performance.now() - t0) }, [m.position.buffer, m.normal.buffer, m.src.buffer, m.outer.pos.buffer, m.edges.buffer]); return;
+    }
     if (kind === 'stl') { const b = meshToStl(buildMesh(design, 'export')); (self as any).postMessage({ id, ok: true, stl: b }, [b]); return; }
+    if (kind === 'file' && K && design.family === 'coaster' && design.coaster) {
+      const base = e.data.base ?? 'model', fmt = e.data.format ?? 'stl';
+      const f = isCadFormat(fmt)
+        ? { name: `${base}.step`, data: await cadStepBytes(K, design, e.data.scope ?? 'all'), mime: 'model/step' }
+        : await writeModel(cadExportSolids(K, design, e.data.scope ?? 'all'), fmt, base, design.paint ? { palette: design.paint.palette } : undefined);
+      (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
+    }
     if (kind === 'file') {
       if (e.data.format && isCadFormat(e.data.format)) { const base = e.data.base ?? 'model'; const f = { name: `${base}.step`, data: writeStep(cadSolids(design, e.data.scope), base), mime: 'model/step' }; (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return; }
       const f = await writeModel(exportSolids(design, e.data.scope), e.data.format ?? 'stl', e.data.base ?? 'model', design.paint ? { palette: design.paint.palette } : undefined);
       (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
     }
     const m = buildMesh(design, quality);
-    (self as any).postMessage({ id, ok: true, mesh: m, q: quality, key }, [m.position.buffer, m.normal.buffer, m.src.buffer, m.outer.pos.buffer]);
+    (self as any).postMessage({ id, ok: true, kind: 'view', mesh: m, q: quality, key }, [m.position.buffer, m.normal.buffer, m.src.buffer, m.outer.pos.buffer]);
   } catch (err) { (self as any).postMessage({ id, ok: false, error: String((err as Error)?.message ?? err) }); }
 };
+
+void kernelLoaded;

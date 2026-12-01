@@ -53,6 +53,8 @@ export interface StudioOptions {
   worker?: () => Worker;
   /** Build the CAD-quality mesh / STL in a Web Worker. */
   meshWorker?: () => Worker;
+  /** The CAD kernel's wasm bytes, fetched and unpacked by the page (Modeller). Absent: no kernel, coasters use the quick mesh. */
+  cadWasm?: () => Promise<ArrayBuffer | null>;
   /** Larger key/value storage for the library (IndexedDB in the web app). */
   storage?: { get<T>(k: string): Promise<T | undefined>; set(k: string, v: unknown): Promise<void> };
 }
@@ -197,13 +199,20 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
 
   const view = new StudioView(glHost);
   view.meshWorker = opts.meshWorker ?? null;
+  view.cadWasm = opts.cadWasm ?? null;
+  const cadNote = h('div', { class: 'mxs-cadnote', hidden: '' });
+  view.onCadStatus = (st, info) => {
+    cadNote.hidden = st === 'idle';
+    cadNote.className = `mxs-cadnote ${st}`;
+    cadNote.textContent = st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the quick preview; STEP uses the simplified solid.` : '';
+  };
   const estCard = h('div', { class: 'mxs-est' });
   const viewBar = h('div', { class: 'mxs-viewbar' });
   const layerBar = h('div', { class: 'mxs-layerbar' });
   const staleTag = h('div', { class: 'mxs-stale' });
   const fitB = h('button', { class: 'mxs-ib mxs-fit', title: 'Fit view', 'aria-label': 'Fit view' }, icon('fit')); fitB.onclick = () => view.fit();
   const gate = h('div', { class: 'mxs-gate' });
-  stage.append(glHost, h('div', { class: 'mxs-crumb' }), fitB, staleTag, estCard, h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
+  stage.append(glHost, h('div', { class: 'mxs-crumb' }), cadNote, fitB, staleTag, estCard, h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
 
   // ───────── printers
   const printerList = () => {

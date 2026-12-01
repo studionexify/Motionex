@@ -28,10 +28,22 @@ async function save(name: string, data: Uint8Array) {
   catch (e) { if ((e as { code?: string })?.code === 'declined') throw Object.assign(new Error('declined'), { code: 'declined' }); throw e; }
 }
 
+// The CAD kernel (OpenCascade, 22 MB) ships as a separate gzip file next to the page and is unpacked only when a coaster
+// or a CAD export needs it.
+async function cadWasm(): Promise<ArrayBuffer | null> {
+  try {
+    const res = await fetch(new URL('occt.wasm.gz', location.href).href);
+    if (!res.ok || !res.body) return null;
+    const out = res.body.pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(out).arrayBuffer();
+  } catch { return null; }
+}
+
 const mem = new Map<string, unknown>();
 mountStudio(document.getElementById('app')!, {
   mode: 'modeller',
   save,
   meshWorker: () => new MeshWorker(),
+  cadWasm,
   storage: { async get<T>(k: string) { return mem.get(k) as T | undefined; }, async set(k: string, v: unknown) { mem.set(k, v); } },
 });
