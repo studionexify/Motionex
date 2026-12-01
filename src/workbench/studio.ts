@@ -828,7 +828,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     } else if (S.designTab === 'relief') {
       const rl = D().relief;
       const search = h('input', { type: 'search', class: 'mxs-search', placeholder: `Search ${M ? ALL_RELIEFS.filter((r) => offers(D().family, r.id)).length : ALL_RELIEFS.length} reliefs…`, value: reliefQuery, 'aria-label': 'Search reliefs' }) as HTMLInputElement;
-      const grpSel = select<string>([['', 'All regions & styles'], ...[...new Set(ALL_RELIEFS.map((r) => r.group))].map((g) => [g, g] as [string, string])], () => reliefGroup, (v) => { reliefGroup = v; fillChips(); });
+      if (M && reliefGroup && !ALL_RELIEFS.some((r) => r.group === reliefGroup && offers(D().family, r.id))) reliefGroup = '';   // a region with nothing offered for this piece would show an empty list
+      const grpSel = select<string>([['', 'All regions & styles'], ...[...new Set(ALL_RELIEFS.filter((r) => !M || offers(D().family, r.id)).map((r) => r.group))].map((g) => [g, g] as [string, string])], () => reliefGroup, (v) => { reliefGroup = v; fillChips(); });
       const chips = h('div', { class: 'mxs-rlist' });
       const fillChips = () => {
         chips.innerHTML = '';
