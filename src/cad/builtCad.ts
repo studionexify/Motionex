@@ -3,6 +3,8 @@ import type { Design } from '../workbench/design';
 import { paintActive, triangleSlots, type PartRange } from '../workbench/paint';
 import type { BuiltMesh, ExportScope, ExportSolid } from '../workbench/meshbuild';
 import type { Kernel } from './kernel';
+import { isStandPart } from '../workbench/fitting';
+import { buildStandCad } from './standCad';
 import { coasterSolids, scopeParts, scopePlates, tessellate, type CadPart, type CadSet, type TessQuality } from './coasterMesh';
 
 interface Placed { name: string; pos: Float32Array; normal: Float32Array; idx: Uint32Array; edges: Float32Array; dx: number; dy: number }
@@ -29,9 +31,10 @@ function placed(d: Design, parts: CadPart[], q: TessQuality): Placed[] {
 }
 
 /** null when this design's pattern has no exact CAD form yet (then the old tessellated path is used and the page says so). */
-export function cadUnsupported(K: Kernel, d: Design): string | null { const set = coasterSolids(K, d, 1); return set.supported ? null : set.reason ?? 'pattern not supported yet'; }
+export function cadUnsupported(K: Kernel, d: Design): string | null { if (isStandPart(d)) return null; const set = coasterSolids(K, d, 1); return set.supported ? null : set.reason ?? 'pattern not supported yet'; }
 
 export function cadBuiltMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & { edges: Float32Array; cad: unknown } {
+  if (isStandPart(d)) return { ...cadStandMesh(K, d, q), cad: {} };
   const set = coasterSolids(K, d, q === 'view' ? 1 : d.coaster!.count), pl = placed(d, set.parts, q);
   let nt = 0, ne = 0; for (const p of pl) { nt += p.idx.length / 3; ne += p.edges.length; }
   const position = new Float32Array(nt * 9), normal = new Float32Array(nt * 9), edges = new Float32Array(ne), ranges: PartRange[] = [];
@@ -47,6 +50,7 @@ export function cadBuiltMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & 
 
 /** Mesh-format export solids tessellated from the CAD solids: one watertight solid per part (the case's floor/wall split only drives colours). */
 export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope): ExportSolid[] {
+  if (isStandPart(d)) return cadStandExportSolids(K, d);
   const set = coasterSolids(K, d, scopePlates(d, scope)), F = d.coaster!.floor;
   return scopeParts(set, scope).map((p) => {
     const t = tessellate(p.shape, 'export'), order: number[] = [];
@@ -68,9 +72,40 @@ export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope): Expor
 
 /** STEP of the set: one solid per part, millimetres. */
 export async function cadStepBytes(K: Kernel, d: Design, scope: ExportScope): Promise<Uint8Array> {
+  if (isStandPart(d)) return cadStandStepBytes(K, d);
   const set = coasterSolids(K, d, scopePlates(d, scope)), keep = scopeParts(set, scope);
   const shapes = keep.map((p) => ({ shape: (p.dx || p.dy ? (p.shape as any).clone().translate(p.dx, p.dy, 0) : p.shape) as never, name: p.name }));   // eslint-disable-line @typescript-eslint/no-explicit-any
   const blob = (K as any).exportSTEP(shapes);   // eslint-disable-line @typescript-eslint/no-explicit-any
   return new Uint8Array(await blob.arrayBuffer());
 }
 export type { CadSet };
+
+
+// ── the stand of a table shade
+type Shape = ReturnType<Kernel['makeBaseBox']>;
+const standCache = new Map<string, Shape>();
+function standSolid(K: Kernel, d: Design): Shape | null {
+  const key = JSON.stringify({ ...d, name: '', paint: undefined, part: 'stand' });
+  let s = standCache.get(key);
+  if (!s) { const r = buildStandCad(K, d); if (!r) return null; s = r.solid; if (standCache.size > 2) standCache.delete(standCache.keys().next().value!); standCache.set(key, s); }
+  return s;
+}
+export function cadStandMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & { edges: Float32Array } {
+  const s = standSolid(K, d); if (!s) throw new Error('no stand');
+  const t = tessellate(s, q), n = t.idx.length, position = new Float32Array(n * 3), normal = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const v = t.idx[i] * 3; position.set(t.pos.subarray(v, v + 3), i * 3); normal.set(t.normal.subarray(v, v + 3), i * 3); }
+  return { position, normal, src: new Uint32Array(n), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: n / 3, ranges: [{ part: 'stand', from: 0, to: n / 3, ox: 0, oy: 0 }], edges: Float32Array.from(t.edges) };
+}
+export function cadStandExportSolids(K: Kernel, d: Design): ExportSolid[] {
+  const s = standSolid(K, d); if (!s) return [];
+  const t = tessellate(s, 'export'), soup = new Float32Array(t.idx.length * 3);
+  for (let i = 0; i < t.idx.length; i++) { const v = t.idx[i] * 3; soup[i * 3] = t.pos[v]; soup[i * 3 + 1] = t.pos[v + 1]; soup[i * 3 + 2] = t.pos[v + 2]; }
+  return [{ name: 'stand', part: 'stand', soup, slots: paintActive(d) ? triangleSlots(d, soup, [{ part: 'stand', from: 0, to: soup.length / 9, ox: 0, oy: 0 }]) : undefined }];
+}
+export async function cadStandStepBytes(K: Kernel, d: Design): Promise<Uint8Array> {
+  const s = standSolid(K, d)!;
+  const blob = (K as any).exportSTEP([{ shape: s, name: 'stand' }]);   // eslint-disable-line @typescript-eslint/no-explicit-any
+  return new Uint8Array(await blob.arrayBuffer());
+}
+/** Parts the kernel builds exactly: coaster sets and table-shade stands. */
+export const cadFamily = (d: Design) => (d.family === 'coaster' && !!d.coaster) || isStandPart(d);

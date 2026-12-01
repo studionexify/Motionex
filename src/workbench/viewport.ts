@@ -148,6 +148,10 @@ export class StudioView {
   /** Tells the page how the exact CAD model is doing. */
   onCadStatus: ((s: 'building' | 'ready' | 'failed' | 'unsupported' | 'idle', info?: string) => void) | null = null;
   private cadState: 'none' | 'loading' | 'ready' | 'failed' = 'none';
+  /** Shape key for which the exact model is not available (unsupported pattern): shown from the tessellated mesh instead. */
+  private cadSkip = '';
+  private meshFamily = '';
+  private cadFirst(d: Design) { return !!this.cadWasm && !!this.meshWorker && this.cadState !== 'failed' && (d.family === 'coaster' || isStandPart(d)); }
   private cadBytes: ArrayBuffer | null = null;
   private meshSeq = 0;
   private built: BuiltMesh | null = null;
@@ -178,7 +182,7 @@ export class StudioView {
     if (key === this.shapeKey && this.built) {
       if (colourOnly) { this.paintMesh(); this.draw(); }
       else if (paintChanged) { clearTimeout(this.paintTimer); this.paintTimer = window.setTimeout(() => { this.paintMesh(); this.draw(); }, 40); }
-      if (quick || this.viewKey === key) return;                    // nothing new to build
+      if (quick || this.viewKey === key || (this.cadFirst(d) && this.cadSkip !== key)) return;   // nothing new to build (the exact model is on its way)
       clearTimeout(this.idle);
       this.idle = window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'view', key, seq: ++this.meshSeq }); }, 350);
       return;
@@ -186,11 +190,16 @@ export class StudioView {
     this.shapeKey = key;
     const seq = ++this.meshSeq;
     clearTimeout(this.idle);
+    if (this.cadFirst(d) && this.cadSkip !== key) {
+      // another family's model must not stay on screen (wrong place, wrong zoom) while the exact one is built
+      if (this.meshFamily !== `${d.family}|${d.part ?? ''}`) { if (this.mesh) this.mesh.visible = false; if (this.edgeLines) this.edgeLines.visible = false; this.draw(); }
+      this.request({ d, q: 'cad', key, seq }); return;
+    }   // exact model only: no tessellated preview with its seams
     this.request({ d, q: 'quick', key, seq });
     if (!quick) this.idle = window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'view', key, seq: ++this.meshSeq }); }, 350);
   }
   private request(job: { d: Design; q: 'quick' | 'view' | 'cad'; key: string; seq: number }) {
-    if (job.q === 'cad' && (!this.meshWorker || !this.cadWasm || this.cadState === 'failed' || job.d.family !== 'coaster')) return;
+    if (job.q === 'cad' && !this.cadFirst(job.d)) { this.showTessellated(job.d, job.key); return; }
     if (!this.meshWorker) {
       // no worker (single-page build): quick preview now, full quality only after a longer pause
       if (job.q === 'quick') this.take(buildMesh(job.d, 'quick'), job);
@@ -207,8 +216,8 @@ export class StudioView {
       this.busy = false;
       const done = e.data as { id: number; ok: boolean; kind?: string; mesh?: BuiltMesh; q: 'quick' | 'view' | 'cad'; key: string; ms?: number; error?: string; unsupported?: boolean };
       if (done.kind === 'init') { this.cadState = done.ok ? 'ready' : 'failed'; if (!done.ok) this.onCadStatus?.('failed', done.error); }
-      else if (!done.ok && done.unsupported) { if (done.key === this.shapeKey) this.onCadStatus?.('unsupported', done.error); }
-      else if (!done.ok) { console.error('mesh worker:', done.error); if (done.q === 'cad' || done.kind === 'cad') { this.onCadStatus?.('failed', done.error); } }
+      else if (!done.ok && done.unsupported) { if (done.key === this.shapeKey) { this.onCadStatus?.('unsupported', done.error); if (this.design) this.showTessellated(this.design, done.key); } }
+      else if (!done.ok) { console.error('mesh worker:', done.error); if (done.q === 'cad' || done.kind === 'cad') { this.onCadStatus?.('failed', done.error); if (this.design && done.key === this.shapeKey) this.showTessellated(this.design, done.key); } }
       if (done.ok && done.mesh) { this.take(done.mesh, { q: done.q, key: done.key, seq: done.id }); if (done.q === 'cad') this.onCadStatus?.('ready', `${((done.ms ?? 0) / 1000).toFixed(1)} s`); }
       const next = this.queued; this.queued = null;
       if (next && next.key === this.shapeKey) this.request(next);
@@ -231,12 +240,19 @@ export class StudioView {
     }
     this.worker.postMessage({ id: job.seq, kind: 'view', quality: job.q, key: job.key, design: JSON.parse(JSON.stringify(job.d)) });
   }
+  /** The exact model is not available for this design: the tessellated mesh (quick, then full quality) is shown. */
+  private showTessellated(d: Design, key: string) {
+    this.cadSkip = key;
+    this.request({ d, q: 'quick', key, seq: ++this.meshSeq });
+    clearTimeout(this.idle);
+    this.idle = window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'view', key, seq: ++this.meshSeq }); }, 350);
+  }
   private take(m: BuiltMesh, job: { q: 'quick' | 'view' | 'cad'; key: string; seq: number }) {
     if (job.seq < this.lastApplied) return;                          // something newer is already shown
     this.lastApplied = job.seq; this.builtQ = job.q; this.viewKey = job.q === 'quick' ? '' : job.key;
     this.applyMesh(m);
     // coasters: the exact CAD model replaces the quick tessellation once the kernel has built it
-    if (job.q === 'view' && this.design?.family === 'coaster' && this.meshWorker && this.cadWasm && this.cadState !== 'failed') { const d = this.design, key = job.key; window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'cad', key, seq: ++this.meshSeq }); }, 50); }
+    if (job.q === 'view' && this.design && (this.design.family === 'coaster' || isStandPart(this.design)) && this.meshWorker && this.cadWasm && this.cadState !== 'failed' && this.cadSkip !== job.key) { const d = this.design, key = job.key; window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'cad', key, seq: ++this.meshSeq }); }, 50); }
   }
   /** Lamp holder and bulb, see-through and never printed: shows that the chosen bulb really fits. */
   private ghost: THREE.Group | null = null;
@@ -266,7 +282,7 @@ export class StudioView {
   /** Model file (STL, 3MF, OBJ, PLY, AMF) at export quality (in the background when possible). */
   exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all'): Promise<ExportFile> {
     if (!this.meshWorker) return isCadFormat(format) ? Promise.resolve({ name: `${base}.step`, data: writeStep(cadSolids(d, scope), base), mime: 'model/step' }) : writeModel(exportSolids(d, scope), format, base, d.paint ? { palette: d.paint.palette } : undefined);
-    const w = this.meshWorker(), cad = d.family === 'coaster' && !!this.cadWasm && this.cadState !== 'failed';
+    const w = this.meshWorker(), cad = (d.family === 'coaster' || isStandPart(d)) && !!this.cadWasm && this.cadState !== 'failed';
     return new Promise((ok, no) => {
       w.onerror = (e) => { w.terminate(); no(new Error(e.message || 'Export failed')); };
       const send = () => {
@@ -302,7 +318,7 @@ export class StudioView {
       this.edgeLines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x4a4f58, transparent: true, opacity: 0.55 }));
       this.edgeLines.visible = this.showModel; this.scene.add(this.edgeLines);
     }
-    this.mesh.visible = this.showModel;
+    this.mesh.visible = this.showModel; this.meshFamily = this.design ? `${this.design.family}|${this.design.part ?? ''}` : '';
     this.paintMesh();
     this.draw();
   }
