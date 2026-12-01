@@ -483,5 +483,5 @@ export function planarPattern(rl: Relief, cellMM: number) {
     return rl.invert ? 1 - f : f;
   };
   const edges = (u: number, v: number): number[] | null => (g ? g.levels.map((lv) => geoSd(g, lv, u, rl.kind === 'image' ? 1 - frac(v) : v) * cellMM) : null);
-  return { height, edges, bev, sharp: !!g, levels: g ? g.levels.length : 0 };
+  return { height, edges, bev, sharp: !!g, levels: g ? g.levels.length : 0, geo: g, seed };
 }

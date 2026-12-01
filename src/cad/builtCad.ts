@@ -1,0 +1,73 @@
+// The Modeller's views and files for coasters, from the CAD kernel solids.
+import type { Design } from '../workbench/design';
+import { paintActive, triangleSlots, type PartRange } from '../workbench/paint';
+import type { BuiltMesh, ExportScope, ExportSolid } from '../workbench/meshbuild';
+import type { Kernel } from './kernel';
+import { coasterSolids, scopeParts, scopePlates, tessellate, type CadPart, type CadSet, type TessQuality } from './coasterMesh';
+
+interface Placed { name: string; pos: Float32Array; normal: Float32Array; idx: Uint32Array; edges: Float32Array; dx: number; dy: number }
+const place = (t: ReturnType<typeof tessellate>, dx: number, dy: number, tris?: Uint32Array) => {
+  const n = t.pos.length / 3, pos = new Float32Array(t.pos.length);
+  for (let k = 0; k < n; k++) { pos[k * 3] = t.pos[k * 3] + dx; pos[k * 3 + 1] = t.pos[k * 3 + 1] + dy; pos[k * 3 + 2] = t.pos[k * 3 + 2]; }
+  const edges = new Float32Array(t.edges.length);
+  for (let k = 0; k < edges.length; k += 3) { edges[k] = t.edges[k] + dx; edges[k + 1] = t.edges[k + 1] + dy; edges[k + 2] = t.edges[k + 2]; }
+  return { pos, edges, idx: tris ?? t.idx };
+};
+
+/** Parts as the paint rules know them: the case split into floor and wall by face height, plates as they are. */
+function placed(d: Design, parts: CadPart[], q: TessQuality): Placed[] {
+  const out: Placed[] = [], F = d.coaster!.floor;
+  for (const p of parts) {
+    const t = tessellate(p.shape, q), full = place(t, p.dx, p.dy);
+    if (p.name !== 'case') { out.push({ name: p.name, pos: full.pos, normal: t.normal, idx: t.idx, edges: full.edges, dx: p.dx, dy: p.dy }); continue; }
+    const floor: number[] = [], wall: number[] = [];
+    for (let f = 0; f + 1 < t.faceStart.length; f++) (t.faceZ[f] <= F + 1e-6 ? floor : wall).push(...Array.from(t.idx.subarray(t.faceStart[f], t.faceStart[f + 1])));
+    out.push({ name: 'case-floor', pos: full.pos, normal: t.normal, idx: Uint32Array.from(floor), edges: full.edges, dx: p.dx, dy: p.dy });
+    out.push({ name: 'case-wall', pos: full.pos, normal: t.normal, idx: Uint32Array.from(wall), edges: new Float32Array(0), dx: p.dx, dy: p.dy });
+  }
+  return out;
+}
+
+export function cadBuiltMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & { edges: Float32Array; cad: unknown } {
+  const set = coasterSolids(K, d, q === 'view' ? 1 : d.coaster!.count), pl = placed(d, set.parts, q);
+  let nt = 0, ne = 0; for (const p of pl) { nt += p.idx.length / 3; ne += p.edges.length; }
+  const position = new Float32Array(nt * 9), normal = new Float32Array(nt * 9), edges = new Float32Array(ne), ranges: PartRange[] = [];
+  let o = 0, eo = 0, tri = 0;
+  for (const p of pl) {
+    const t0 = tri;
+    for (let i = 0; i < p.idx.length; i++) { const v = p.idx[i] * 3; position.set(p.pos.subarray(v, v + 3), o); normal.set(p.normal.subarray(v, v + 3), o); o += 3; }
+    tri += p.idx.length / 3; edges.set(p.edges, eo); eo += p.edges.length;
+    ranges.push({ part: p.name, from: t0, to: tri, ox: p.dx, oy: p.dy });
+  }
+  return { position, normal, src: new Uint32Array(nt * 3), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: nt, ranges, edges, cad: set.reports };
+}
+
+/** Mesh-format export solids tessellated from the CAD solids: one watertight solid per part (the case's floor/wall split only drives colours). */
+export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope): ExportSolid[] {
+  const set = coasterSolids(K, d, scopePlates(d, scope)), F = d.coaster!.floor;
+  return scopeParts(set, scope).map((p) => {
+    const t = tessellate(p.shape, 'export'), order: number[] = [];
+    let nFloor = 0;
+    if (p.name === 'case') {
+      for (let f = 0; f + 1 < t.faceStart.length; f++) if (t.faceZ[f] <= F + 1e-6) order.push(...Array.from(t.idx.subarray(t.faceStart[f], t.faceStart[f + 1])));
+      nFloor = order.length / 3;
+      for (let f = 0; f + 1 < t.faceStart.length; f++) if (t.faceZ[f] > F + 1e-6) order.push(...Array.from(t.idx.subarray(t.faceStart[f], t.faceStart[f + 1])));
+    } else order.push(...Array.from(t.idx));
+    const soup = new Float32Array(order.length * 3);
+    for (let i = 0; i < order.length; i++) { const v = order[i] * 3; soup[i * 3] = t.pos[v] + p.dx; soup[i * 3 + 1] = t.pos[v + 1] + p.dy; soup[i * 3 + 2] = t.pos[v + 2]; }
+    const nTri = soup.length / 9;
+    const ranges: PartRange[] = p.name === 'case'
+      ? [{ part: 'case-floor', from: 0, to: nFloor, ox: p.dx, oy: p.dy }, { part: 'case-wall', from: nFloor, to: nTri, ox: p.dx, oy: p.dy }]
+      : [{ part: p.name, from: 0, to: nTri, ox: p.dx, oy: p.dy }];
+    return { name: p.name, part: p.name, soup, slots: paintActive(d) ? triangleSlots(d, soup, ranges) : undefined };
+  });
+}
+
+/** STEP of the set: one solid per part, millimetres. */
+export async function cadStepBytes(K: Kernel, d: Design, scope: ExportScope): Promise<Uint8Array> {
+  const set = coasterSolids(K, d, scopePlates(d, scope)), keep = scopeParts(set, scope);
+  const shapes = keep.map((p) => ({ shape: (p.dx || p.dy ? (p.shape as any).clone().translate(p.dx, p.dy, 0) : p.shape) as never, name: p.name }));   // eslint-disable-line @typescript-eslint/no-explicit-any
+  const blob = (K as any).exportSTEP(shapes);   // eslint-disable-line @typescript-eslint/no-explicit-any
+  return new Uint8Array(await blob.arrayBuffer());
+}
+export type { CadSet };

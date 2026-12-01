@@ -61,6 +61,8 @@ export interface BuiltMesh {
   triangles: number;
   /** Printed parts in this mesh (coaster plates and case, stand); absent = one piece. */
   ranges?: PartRange[];
+  /** True B-rep edges as line segments (x,y,z pairs), when the mesh comes from the CAD kernel. */
+  edges?: Float32Array;
 }
 
 export interface CoasterPart { name: string; pos: Float32Array; idx: Uint32Array; dx: number; dy: number }
