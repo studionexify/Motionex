@@ -845,7 +845,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
           const grid = h('div', { class: 'mxs-chips mxs-chips-3' });
           for (const r of list.filter((x) => x.group === g)) {
             const b = h('button', { class: `mxs-chip mxs-rchip${rl.kind === r.id ? ' on' : ''}`, title: `${r.name} · ${r.group}` }, reliefIcon(r.id), h('span', {}, r.name));
-            b.onclick = () => { D().relief = { ...D().relief, kind: r.id, count: r.count, depth: r.depth }; dChange(); renderPanel(); };
+            b.onclick = () => { const o = D().relief; D().relief = { ...o, kind: r.id, count: r.count, depth: r.depth, rot: undefined, swirl: undefined, spiral: undefined, aspect: undefined, slant: undefined, rowShift: undefined, sharp: undefined, invert: undefined }; dChange(); renderPanel(); };
             grid.append(b);
           }
           chips.append(grid);
@@ -858,19 +858,24 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       requestAnimationFrame(() => chips.querySelector('.mxs-rchip.on')?.scrollIntoView({ block: 'nearest' }));
       if (rl.kind !== 'smooth') {
         const custom = !RELIEFS.some((x) => x.id === rl.kind);
+        const warpOk = !(M && D().coaster && rl.kind === 'image');   // an imported drawing is cut as exact tiles, so it cannot be turned or stretched
         right.append(group(`Edit · ${ALL_RELIEFS.find((x) => x.id === rl.kind)?.name ?? (rl.kind === 'image' ? 'Imported' : rl.kind)}`,
           D().coaster ? row('Relief', seg<'emboss' | 'deboss' | 'through'>([['emboss', 'Raised'], ['deboss', 'Carved'], ...(M && (() => { try { const g = D().relief.kind === 'image' ? null : patternGeo(D().relief.kind, 1, 'x'); return !!g && g.base > 0.06; } catch { return false; } })() ? [] : [['through', 'Cut through'] as ['through', string]])], () => D().coaster!.mode, (v) => { D().coaster!.mode = v; dChange(); renderPanel(); })) : null,
           D().coaster ? row('Plain border', num(() => D().coaster!.border, (v) => (D().coaster!.border = v), 0, 20, 0.5, 'mm', dChange)) : null,
           D().coaster ? null : row('Relief on', seg<'outside' | 'inside' | 'both'>([['outside', 'Outside'], ['inside', 'Inside'], ['both', 'Both']], () => rl.side ?? 'outside', (v) => { rl.side = v; dChange(); renderPanel(); })),
           D().coaster ? null : row('Direction', seg<'raised' | 'carved'>([['raised', 'Raised'], ['carved', 'Carved']], () => (rl.depth < 0 ? 'carved' : 'raised'), (v) => { rl.depth = Math.abs(rl.depth) * (v === 'carved' ? -1 : 1); dChange(); renderPanel(); })),
-          row(rl.kind === 'image' ? 'Repeats around' : 'Count around', num(() => rl.count, (v) => (rl.count = v), 1, Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5))), 1, '', dChange), `Up to ${Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5)))} round this piece with a ${NZ().d} mm nozzle`),
+          row(rl.kind === 'image' || D().coaster ? (D().coaster ? 'Repeats across' : 'Repeats around') : 'Count around', num(() => rl.count, (v) => (rl.count = v), 1, Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5))), 1, '', dChange), `Up to ${Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5)))} round this piece with a ${NZ().d} mm nozzle`),
           row('Depth', num(() => rl.depth, (v) => (rl.depth = v), -8, 8, 0.1, 'mm', dChange), Math.abs(rl.depth) > D().wall * 1.5 ? `Deeper than ${(D().wall * 1.5).toFixed(1)} mm thins the wall.` : 'Negative depth carves in.'),
           custom ? row('Edge softness', num(() => rl.edge ?? 0.15, (v) => (rl.edge = v), 0, 1, 0.01, '', dChange), '0 = knife-sharp edges.') : null,
-          custom ? row('Cell height', num(() => rl.aspect ?? 1, (v) => (rl.aspect = v), 0.2, 5, 0.05, '×', dChange)) : null,
-          custom ? row('Slant', num(() => rl.slant ?? 0, (v) => (rl.slant = v), -60, 60, 1, '°', dChange)) : null,
-          custom ? row('Row offset', num(() => rl.rowShift ?? 0, (v) => (rl.rowShift = v), 0, 1, 0.05, '', dChange)) : null,
+          M && !D().coaster ? row('Spiral', num(() => rl.spiral ?? 0, (v) => (rl.spiral = v || undefined), -3, 3, 0.05, 'turns', dChange), 'Leans the whole pattern into a spiral up the piece.') : null,
+          M && D().coaster && warpOk ? row('Rotate', num(() => rl.rot ?? 0, (v) => (rl.rot = v || undefined), -180, 180, 1, '°', dChange)) : null,
+          M && D().coaster && warpOk ? row('Swirl', num(() => rl.swirl ?? 0, (v) => (rl.swirl = v || undefined), -45, 45, 0.5, '°/cell', dChange), 'Turns the pattern more the further it is from the centre.') : null,
+          custom && warpOk ? row('Cell height', num(() => rl.aspect ?? 1, (v) => (rl.aspect = v), 0.2, 5, 0.05, '×', dChange)) : null,
+          custom && warpOk ? row('Slant', num(() => rl.slant ?? 0, (v) => (rl.slant = v), -60, 60, 1, '°', dChange)) : null,
+          custom && warpOk ? row('Row offset', num(() => rl.rowShift ?? 0, (v) => (rl.rowShift = v), 0, 1, 0.05, '', dChange)) : null,
           custom ? row('Sharpness', num(() => rl.sharp ?? 1, (v) => (rl.sharp = v), 0.2, 4, 0.05, '', dChange)) : null,
           custom && !(M && rl.kind === 'image') ? row('Invert', toggle(() => !!rl.invert, (v) => (rl.invert = v), dChange)) : null,
+          M ? (() => { const b = h('button', { class: 'mxs-btn mxs-reset' }, 'Reset pattern edits') as HTMLButtonElement; b.onclick = () => { Object.assign(rl, { rot: undefined, swirl: undefined, spiral: undefined, aspect: undefined, slant: undefined, rowShift: undefined, sharp: undefined, invert: undefined, edge: undefined, seed: undefined }); dChange(); renderPanel(); }; return b; })() : null,
           NOISE_RELIEFS.has(rl.kind) ? row('Variation', num(() => rl.seed ?? 1, (v) => (rl.seed = v), 1, 99, 1, '', dChange)) : null,
           rl.kind === 'image' && !M ? row('Style', seg<'vector' | 'shades'>([['vector', 'Sharp outline'], ['shades', 'Shades (photo)']], () => (rl.mapVector === false ? 'shades' : 'vector'), (v) => { rl.mapVector = v === 'vector'; dChange(); renderPanel(); })) : null,
           rl.kind === 'image' ? row('Placement', select<'tile' | 'band'>([['tile', 'Tile (square cells)'], ['band', 'Fit the range height']], () => rl.mapMode ?? 'tile', (v) => (rl.mapMode = v), () => { dChange(); renderPanel(); })) : null,
@@ -1202,7 +1207,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   let mStroke: { region: PaintRegion; stroke: { r: number; part: string; p: number[] }; last: [number, number, number] } | null = null;
   const brushOn = () => M && !toolBar.hidden && S.tool === 'brush';
   const mDab = (e: PointerEvent) => {
-    if (!mStroke) return;
+    if (!mStroke || view.pinching()) return;
     const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
     const P = S.design.paint!, [x, y, z] = hit.p, r = S.brushR;
     if (mStroke.stroke.p.length && Math.hypot(x - mStroke.last[0], y - mStroke.last[1], z - mStroke.last[2]) < Math.max(0.6, r * 0.3)) return;
@@ -1213,7 +1218,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     view.dab(hit, r, P.palette[mStroke.region.slot - 1] ?? P.palette[0]);
   };
   view.canvas.addEventListener('pointerdown', (e) => {
-    if (!brushOn() || e.button !== 0) return;
+    if (!brushOn() || e.button !== 0 || !e.isPrimary) return;
     const P = (S.design.paint ??= defaultPaint());
     if (brushSlot > P.palette.length) brushSlot = 1;
     let region = P.regions[P.regions.length - 1];

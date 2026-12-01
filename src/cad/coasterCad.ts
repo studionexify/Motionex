@@ -4,7 +4,7 @@
 //    region offset outward and inward by half the bevel width; the pockets/bosses are cut/fused as solids
 //  • the case: outline offsets, floor, wall, and a parallel-sided finger notch with rounded top corners
 import type { Design } from '../workbench/design';
-import { planarPattern } from '../workbench/design';
+import { planarPattern, warpUV, warped } from '../workbench/design';
 import { caseHeight } from '../workbench/coaster';
 import { PATTERNS } from '../workbench/reliefs';
 import type { Kernel } from './kernel';
@@ -108,7 +108,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   const hybridPlate = (): { solid: Shape; report: PlateReport } => {
     const iso = g!.levels[0].iso ?? 0.5, bev = pat.bev, R = c.diameter / 2 * 1.03, dep = Math.min(rl.depth, c.mode === 'deboss' ? T - 0.8 : 6), sign = c.mode === 'deboss' ? -1 : 1;
     const spacing = Math.min(3.5, Math.max(1.5, cell / 5)), nPts = Math.ceil((2 * R) / spacing) + 1, step = (2 * R) / (nPts - 1), ol = loopPoints(outline, 24), ramp = Math.max(bev, spacing * 1.5);
-    const seed = pat.seed ?? 1, sh = rl.sharp ?? 1, inv = !!rl.invert, fn = (u: number, v: number) => p!.fn(u, v, seed);
+    const seed = pat.seed ?? 1, sh = rl.sharp ?? 1, inv = !!rl.invert, fn = (u: number, v: number) => { const [a, b] = warpUV(rl, u, v); return p!.fn(a, b, seed); };
     const sd = (x: number, y: number) => { let best = Infinity; for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length], ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey || 1e-18, t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / l2)); best = Math.min(best, Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t)); } return inside([x, y], ol) ? -best : best; };
     const zA = new Float32Array(nPts * nPts), zB = new Float32Array(nPts * nPts), okA = new Uint8Array(nPts * nPts), okB = new Uint8Array(nPts * nPts);
     for (let i = 0; i < nPts; i++) for (let j = 0; j < nPts; j++) {
@@ -152,6 +152,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   };
   const vec = rl.kind === 'image' ? rl.vec : undefined;
   if (vec && rl.invert) return unsupported('inverted imported drawing');
+  if (vec && warped(rl)) return unsupported('an imported drawing cannot be turned, swirled or stretched');
   if (rl.kind === 'image' && !vec) return unsupported('a bitmap picture has no exact outline: import an SVG or DXF drawing');
   if (!vec && rl.kind !== 'image' && (!g || !g.sharp) && c.mode !== 'through') return smoothPlate();
   if (!vec && g && g.sharp && g.hybrid && p && c.mode !== 'through') return hybridPlate();
@@ -161,7 +162,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   const through = c.mode === 'through', bev = pat.bev, dep = Math.min(rl.depth, through ? T : c.mode === 'deboss' ? T - 0.8 : 6);
   const R = c.diameter / 2 * 1.04, win = R / cell + 0.7, seed = pat.seed ?? 1, invert = !!rl.invert;
   const sh = rl.sharp ?? 1;
-  const field = (u: number, v: number) => { const raw = p!.fn(u, v, seed), f = sh !== 1 ? Math.max(0, Math.min(1, raw)) ** sh : raw; return invert ? -f : f; };
+  const field = (u: number, v: number) => { const [wu, wv] = warpUV(rl, u, v); const raw = p!.fn(wu, wv, seed), f = sh !== 1 ? Math.max(0, Math.min(1, raw)) ** sh : raw; return invert ? -f : f; };
   const res = Math.max(24, Math.min(80, Math.ceil(cell / 0.3)));
   const tools: { solid: Shape; pts: P2[]; vertical?: () => Shape }[] = [], tileTools: typeof tools = [], target = vec ? tileTools : tools;
   const mm = (lp: Loop) => scaleLoop(lp, cell);

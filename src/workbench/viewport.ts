@@ -126,6 +126,8 @@ export class StudioView {
 
   /** Selection tools take the left mouse button; right drag still orbits, wheel zooms. */
   setToolMode(on: boolean) { this.controls.toolMode = on; }
+  /** Two fingers are down: the camera has the gesture. */
+  pinching() { return this.controls.gesture; }
 
   setTheme(dark: boolean) { this.buildGrid(dark); this.draw(); }
   private gridDark = false; private gridSize = 0;

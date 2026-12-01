@@ -711,3 +711,20 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
 .mxs-dlg-w { margin: 0; }
 .mxs-dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .mxs-dlg-foot .mxs-btn.mxs-wide { width: auto; padding: 0 20px; }
+
+/* Tablet: fingers and pens. Bigger targets, no hover needed, no page scroll or zoom from gestures on the canvas. */
+@media (pointer: coarse) {
+  .mxs-m, .mxs-m button, .mxs-m summary, .mxs-m input, .mxs-m select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .mxs-m .mxs-stage canvas { touch-action: none; -webkit-user-select: none; user-select: none; }
+  .mxs-m .mxs-mb { min-height: 40px; padding: 0 14px; }
+  .mxs-m .mxs-mi { min-height: 42px; padding: 0 14px; }
+  .mxs-m .mxs-btn, .mxs-m select, .mxs-m .mxs-seg button { min-height: 38px; }
+  .mxs-m .mxs-num input[type="number"] { min-height: 36px; }
+  .mxs-m .mxs-num input[type="range"] { height: 34px; }
+  .mxs-m .mxs-num input[type="range"]::-webkit-slider-thumb { width: 24px; height: 24px; }
+  .mxs-m .mxs-num input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; }
+  .mxs-m .mxs-chip, .mxs-m .mxs-rchip { min-height: 44px; }
+  .mxs-m .mxs-help { min-width: 32px; min-height: 32px; }
+  .mxs-m summary { min-height: 40px; }
+  .mxs-m .mxs-cube-home, .mxs-m .mxs-cube-face { touch-action: manipulation; }
+}

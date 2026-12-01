@@ -10,6 +10,8 @@ export type ReliefKind = BaseRelief | (string & {});
 export interface Relief {
   kind: ReliefKind; count: number; depth: number; start: number; end: number; transition: number;
   aspect?: number; slant?: number; invert?: boolean; sharp?: number; seed?: number; rowShift?: number;
+  /** Pattern editing. Coasters: rotate the whole pattern (°) and swirl it (° of turn per cell away from the centre). Vases and bowls: spiral = turns of lean over the height. */
+  rot?: number; swirl?: number; spiral?: number;
   map?: HeightMap; mapMode?: 'tile' | 'band'; tilesUp?: number;
   /** Imported SVG/DXF drawing as exact closed loops in the unit square of one tile (u right, v up): used for CAD instead of the bitmap. */
   vec?: { loops: import('../cad/curves').Loop[]; notes?: string[] };
@@ -195,6 +197,7 @@ function cellRows(d: Design, t: number, n: number): number {
 
 export function relief(d: Design, t: number, th: number, R: number, raw = false): number {
   const rl = d.relief;
+  if (rl.spiral) th += TAU * rl.spiral * t;
   if (rl.kind === 'smooth' || rl.depth === 0) return 0;
   const tr = Math.max(1e-3, rl.transition);
   const band = clamp((t - rl.start) / tr, 0, 1) * clamp((rl.end - t) / tr, 0, 1);
@@ -465,16 +468,31 @@ function basicFlat(kind: string, u: number, v: number): number | null {
   }
 }
 
+/** Pattern edits on a flat plate: where in the pattern's own space the plate point (u, v) (in cells from the centre) lands.
+ *  Swirl and rotation turn the pattern; cell height, slant and row offset stretch, lean and stagger it. */
+export function warpUV(rl: Relief, u: number, v: number): [number, number] {
+  const sw = rl.swirl ?? 0, rot = rl.rot ?? 0;
+  if (sw || rot) {
+    const a = ((sw * Math.hypot(u, v) + rot) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    const x = u * c - v * s; v = u * s + v * c; u = x;
+  }
+  const asp = Math.max(0.1, rl.aspect ?? 1), sl = rl.slant ?? 0, rs = rl.rowShift ?? 0;
+  if (asp !== 1 || sl || rs) { const vv = v / asp; return [u + vv * Math.tan((sl * Math.PI) / 180) + Math.floor(vv) * rs, vv]; }
+  return [u, v];
+}
+export const warped = (rl: Relief) => !!((rl.swirl ?? 0) || (rl.rot ?? 0) || (rl.aspect ?? 1) !== 1 || (rl.slant ?? 0) || (rl.rowShift ?? 0));
+
 export function planarPattern(rl: Relief, cellMM: number) {
   if (basicFlat(rl.kind, 0, 0) !== null) {
-    const height = (u: number, v: number) => { let f = clamp(basicFlat(rl.kind, u, v)!, 0, 1); if ((rl.sharp ?? 1) !== 1) f = f ** (rl.sharp ?? 1); return rl.invert ? 1 - f : f; };
+    const height = (u0: number, v0: number) => { const [u, v] = warpUV(rl, u0, v0); let f = clamp(basicFlat(rl.kind, u, v)!, 0, 1); if ((rl.sharp ?? 1) !== 1) f = f ** (rl.sharp ?? 1); return rl.invert ? 1 - f : f; };
     return { height, edges: (_u: number, _v: number): number[] | null => null, bev: bevelOf(rl, cellMM), sharp: false, levels: 0 };
   }
   const n = Math.max(1, Math.round(rl.count));
   const pseudo = { relief: rl, maxDiameter: (cellMM * n) / Math.PI } as Design;
   const g = geoOf(pseudo, cellMM, false), p = rl.kind === 'image' ? null : patternById(rl.kind), seed = rl.seed ?? 1;
   const bev = bevelOf(rl, cellMM);
-  const height = (u: number, v: number): number => {
+  const height = (u0: number, v0: number): number => {
+    const [u, v] = warpUV(rl, u0, v0);
     let f: number;
     if (rl.kind === 'image') {
       if (!rl.map) return 0;
@@ -487,6 +505,6 @@ export function planarPattern(rl: Relief, cellMM: number) {
     if ((rl.sharp ?? 1) !== 1) f = f ** (rl.sharp ?? 1);
     return rl.invert ? 1 - f : f;
   };
-  const edges = (u: number, v: number): number[] | null => (g ? g.levels.map((lv) => geoSd(g, lv, u, rl.kind === 'image' ? 1 - frac(v) : v) * cellMM) : null);
+  const edges = (u0: number, v0: number): number[] | null => { const [u, v] = warpUV(rl, u0, v0); return (g ? g.levels.map((lv) => geoSd(g, lv, u, rl.kind === 'image' ? 1 - frac(v) : v) * cellMM) : null); };
   return { height, edges, bev, sharp: !!g, levels: g ? g.levels.length : 0, geo: g, seed };
 }
