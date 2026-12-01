@@ -728,3 +728,12 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
   .mxs-m summary { min-height: 40px; }
   .mxs-m .mxs-cube-home, .mxs-m .mxs-cube-face { touch-action: manipulation; }
 }
+
+/* Actual: show the exact model that will be exported (bottom left of the work area) */
+.mxs-actual { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--mxs-line); background: var(--mxs-panel); color: inherit; font-weight: 600; cursor: pointer; box-shadow: var(--mxs-shadow, 0 1px 3px rgba(0,0,0,.12)); }
+.mxs-actual:hover { background: var(--mxs-soft); }
+.mxs-actual.on { background: var(--mxs-accent); border-color: var(--mxs-accent); color: var(--mxs-accent-text); }
+.mxs-actual.busy { opacity: .75; }
+.mxs-actual.busy svg { animation: mxs-spin 1.2s linear infinite; }
+@keyframes mxs-spin { to { transform: rotate(360deg); } }
+@media (pointer: coarse) { .mxs-actual { height: 44px; padding: 0 20px; } }

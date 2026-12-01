@@ -4,7 +4,7 @@ import { isCadFormat, writeModel, type ModelFormat } from '../io/modelexport';
 import { writeStep } from '../io/step';
 import { cadSolids } from './cadbuild';
 import { kernelLoaded, loadKernel, type Kernel } from '../cad/kernel';
-import { cadBuiltMesh, cadExportSolids, cadFamily, cadRevolvedExportSolids, cadRevolvedMesh, cadStepBytes, cadUnsupported, isRevolved } from '../cad/builtCad';
+import { cadBuiltMesh, cadExportSolids, cadFamily, cadRevolvedExportSolids, cadRevolvedMesh, cadRevolvedStepBytes, cadStepBytes, cadUnsupported, isRevolved } from '../cad/builtCad';
 import { progress, setProgressSink } from '../cad/progress';
 import { relieflistAllowed } from '../cad/allowed';
 let K: Kernel | null = null;
@@ -30,6 +30,11 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
       (self as any).postMessage({ id, ok: true, kind: 'cad', mesh: m, q: 'cad', key, ms: Math.round(performance.now() - t0) }, [m.position.buffer, m.normal.buffer, m.src.buffer, m.outer.pos.buffer, m.edges.buffer]); return;
     }
     if (kind === 'stl') { const b = meshToStl(buildMesh(design, 'export')); (self as any).postMessage({ id, ok: true, stl: b }, [b]); return; }
+    if (kind === 'file' && K && isRevolved(design) && isCadFormat(e.data.format ?? 'stl') && !relieflistAllowed(design)) {
+      const base = e.data.base ?? 'model';
+      const f = { name: `${base}.step`, data: await cadRevolvedStepBytes(K, design, base), mime: 'model/step' };
+      (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
+    }
     if (kind === 'file' && K && isRevolved(design) && !isCadFormat(e.data.format ?? 'stl') && !relieflistAllowed(design)) {
       const base = e.data.base ?? 'model';
       const f = await writeModel(await cadRevolvedExportSolids(K, design), (e.data.format ?? 'stl') as never, base, design.paint ? { palette: design.paint.palette } : undefined);

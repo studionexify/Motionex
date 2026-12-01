@@ -167,6 +167,26 @@ export class StudioView {
   /** Coasters and stands are shown only from the exact model; the vase family shows its mesh at once and gains the exact model (true edges) when it is ready. */
   private cadFirst(d: Design) { return this.autoCad && this.cadAvail() && (d.family === 'coaster' || isStandPart(d)); }
   private cadBytes: ArrayBuffer | null = null;
+  /** Shape key of the design shown as the exact (export) model because "Actual" was tapped; '' = the fast preview. */
+  private actualKey = '';
+  /** Tells the page when Actual turns on or off (an edit, a cancel or a failed build turns it off). */
+  onActual: ((on: boolean) => void) | null = null;
+  actualOn() { return !!this.actualKey; }
+  private actualOff() { if (!this.actualKey) return; this.actualKey = ''; this.onActual?.(false); }
+  /** Build the exact model of this design and show it. Export then reuses these solids: nothing is built again. */
+  showActual(): boolean {
+    if (!this.design || !this.cadAvail()) return false;
+    this.cancelledKey = ''; this.actualKey = this.shapeKey; this.onActual?.(true);
+    this.request({ d: this.design, q: 'cad', key: this.shapeKey, seq: ++this.meshSeq });
+    return true;
+  }
+  /** Back to the fast work-area preview. */
+  showPreview() {
+    const wasBuilding = this.cadBusy;
+    this.actualOff();
+    if (wasBuilding) { this.killCad(); this.onProgress?.(null); this.onCadStatus?.('idle'); }
+    if (this.design) this.request({ d: this.design, q: 'view', key: this.shapeKey, seq: ++this.meshSeq });
+  }
   private meshSeq = 0;
   private built: BuiltMesh | null = null;
   /** Show the piece. Meshes are built in the background (when a worker is available): a light traced
@@ -201,6 +221,7 @@ export class StudioView {
       this.idle = window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'view', key, seq: ++this.meshSeq }); }, 350);
       return;
     }
+    if (this.actualKey && this.actualKey !== key) { if (this.cadBusy) { this.killCad(); this.onProgress?.(null); this.onCadStatus?.('idle'); } this.actualOff(); }   // an edit: the exact model no longer matches, the preview follows the edit
     this.shapeKey = key;
     const seq = ++this.meshSeq;
     clearTimeout(this.idle);
@@ -242,7 +263,7 @@ export class StudioView {
   /** The exact build has its own worker (and kernel), so editing and the quick preview never wait for it; a build for an older design is dropped. */
   private killCad() { if (this.cadWorker) { this.cadWorker.terminate(); this.cadWorker = null; } this.cadBusy = false; if (this.cadState !== 'failed') this.cadState = 'none'; }
   private runCad(job: { d: Design; key: string; seq: number }) {
-    const fallback = () => { if (this.design && (this.design.family === 'coaster' || isStandPart(this.design))) this.showTessellated(this.design, job.key); };
+    const fallback = () => { if (this.actualKey === job.key) { this.actualOff(); return; } if (this.design && (this.design.family === 'coaster' || isStandPart(this.design))) this.showTessellated(this.design, job.key); };
     if (!this.cadAvail()) { fallback(); return; }
     if (this.cadBusy) this.killCad();
     this.cadBusy = true; this.cadJobKey = job.key;
@@ -354,7 +375,7 @@ export class StudioView {
   /** Stop what is running: an export, or the exact build (the previous model stays; `rebuild()` tries again). */
   cancelBuild() {
     if (this.exportCancel) { this.exportCancel(); return; }
-    this.cancelledKey = this.shapeKey;
+    this.cancelledKey = this.shapeKey; this.actualOff();
     this.killCad();
     this.onProgress?.(null); this.onCadStatus?.('cancelled');
   }

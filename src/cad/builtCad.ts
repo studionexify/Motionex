@@ -86,11 +86,11 @@ import { writeStep } from '../io/step';
 import { cadSolids } from '../workbench/cadbuild';
 import { progress } from './progress';
 
-const revolvedCache = new Map<string, Shape[]>();
+const revolvedCache = new Map<string, { list: Shape[]; solids: ReturnType<typeof cadSolids> }>();
 /** The solids of a revolved part as kernel shapes (the B-rep written to STEP and read back, which also proves the file is valid). */
 async function revolvedShapes(K: Kernel, d: Design): Promise<Shape[]> {
   const key = JSON.stringify({ ...d, name: '', paint: undefined });
-  const hit = revolvedCache.get(key); if (hit) return hit;
+  const hit = revolvedCache.get(key); if (hit) return hit.list;
   progress('Fitting surfaces', 0);
   const solids = cadSolids(d);
   progress('Building the solid', 0);
@@ -98,8 +98,14 @@ async function revolvedShapes(K: Kernel, d: Design): Promise<Shape[]> {
   const shape = await (K as any).importSTEP(new Blob([bytes as BlobPart]));   // eslint-disable-line @typescript-eslint/no-explicit-any
   const list = ((shape as any).solids as Shape[] | undefined)?.length ? ((shape as any).solids as Shape[]) : [shape as Shape];   // eslint-disable-line @typescript-eslint/no-explicit-any
   if (revolvedCache.size > 2) revolvedCache.delete(revolvedCache.keys().next().value!);
-  revolvedCache.set(key, list);
+  revolvedCache.set(key, { list, solids });
   return list;
+}
+/** STEP of a vase-family piece from the solids already built for the view: nothing is fitted or built a second time. */
+export async function cadRevolvedStepBytes(K: Kernel, d: Design, base: string): Promise<Uint8Array> {
+  await revolvedShapes(K, d);
+  const hit = revolvedCache.get(JSON.stringify({ ...d, name: '', paint: undefined }))!;
+  return writeStep(hit.solids, base);
 }
 export async function cadRevolvedMesh(K: Kernel, d: Design, q: TessQuality): Promise<BuiltMesh & { edges: Float32Array; cad: unknown }> {
   const shapes = await revolvedShapes(K, d);

@@ -369,6 +369,13 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     cadNote.textContent = st === 'cancelled' ? 'Build cancelled. The previous model is shown. ' : st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'unsupported' ? `No exact CAD form for this pattern yet (${info ?? ''}). Showing the plain plate and case without relief; export uses the simplified solid.` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the plain plate and case without relief; STEP uses the simplified solid.` : '';
     if (st === 'cancelled') { const retry = h('button', { class: 'mxs-btn mxs-sm' }, 'Retry'); retry.onclick = () => view.rebuild(); cadNote.append(retry); }
   };
+  // Modeller: "Actual" shows the exact CAD model that will be exported, so it can be checked first; export reuses it
+  const actualB = h('button', { class: 'mxs-actual', title: 'Show the exact model that will be exported. Exporting afterwards does not build it again.', 'aria-pressed': 'false' }, icon('cube', 15), h('span', {}, 'Actual')) as HTMLButtonElement;
+  actualB.hidden = !M || !opts.cadWasm;
+  actualB.onclick = () => { if (view.actualOn()) view.showPreview(); else if (!view.showActual()) toast('The exact model is not available in this browser.'); };
+  view.onActual = (on) => { actualB.classList.toggle('on', on); actualB.setAttribute('aria-pressed', String(on)); if (!on) actualB.classList.remove('busy'); };
+  const prevCadStatus = view.onCadStatus!;
+  view.onCadStatus = (st, info) => { prevCadStatus(st, info); actualB.classList.toggle('busy', st === 'building' && view.actualOn()); if ((st === 'unsupported' || st === 'failed') && M) toast(`No exact model: ${info ?? 'this design cannot be built yet'}`); };
   const estCard = h('div', { class: 'mxs-est' });
   const viewBar = h('div', { class: 'mxs-viewbar' });
   const layerBar = h('div', { class: 'mxs-layerbar' });
@@ -376,7 +383,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const fitB = h('button', { class: 'mxs-ib mxs-fit', title: 'Fit view', 'aria-label': 'Fit view' }, icon('fit')); fitB.onclick = () => view.fit();
   const gate = h('div', { class: 'mxs-gate' });
   if (M) statusBar.append(cadNote);
-  stage.append(glHost, h('div', { class: 'mxs-crumb' }), ...(M ? [] : [cadNote]), loader, fitB, staleTag, ...(M ? [] : [estCard]), h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
+  stage.append(glHost, h('div', { class: 'mxs-crumb' }), ...(M ? [] : [cadNote]), loader, fitB, ...(M ? [actualB] : []), staleTag, ...(M ? [] : [estCard]), h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
 
   // ───────── printers
   const printerList = () => {
