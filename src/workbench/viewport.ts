@@ -241,8 +241,11 @@ export class StudioView {
     this.worker.postMessage({ id: job.seq, kind: 'view', quality: job.q, key: job.key, design: JSON.parse(JSON.stringify(job.d)) });
   }
   /** The exact model is not available for this design: the tessellated mesh (quick, then full quality) is shown. */
-  private showTessellated(d: Design, key: string) {
+  private showTessellated(d0: Design, key: string) {
     this.cadSkip = key;
+    // The tessellated relief mesher leaves broken bevel strokes and non-manifold seams, so beside the CAD kernel it is never used for relief:
+    // the stand-in shows the plain plates and case (clean, exact outlines) and the page says why the relief is missing.
+    const d: Design = this.cadWasm && d0.family === 'coaster' ? { ...d0, relief: { ...d0.relief, kind: 'smooth', depth: 0 } } : d0;
     this.request({ d, q: 'quick', key, seq: ++this.meshSeq });
     clearTimeout(this.idle);
     this.idle = window.setTimeout(() => { if (this.shapeKey === key) this.request({ d, q: 'view', key, seq: ++this.meshSeq }); }, 350);

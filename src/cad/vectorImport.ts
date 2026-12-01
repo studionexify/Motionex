@@ -34,9 +34,22 @@ class Pen {
   private start: P2 | null = null; private cur: P2 = [0, 0]; private segs: Seg[] = [];
   constructor(private m: M) {}
   move(p: P2) { this.finish(false); this.start = ap(this.m, p); this.cur = this.start; }
-  line(p: P2) { const q = ap(this.m, p); this.segs.push({ k: 'L', to: q }); this.cur = q; }
-  cubic(c1: P2, c2: P2, p: P2) { const q = ap(this.m, p); this.segs.push({ k: 'B', c1: ap(this.m, c1), c2: ap(this.m, c2), to: q }); this.cur = q; }
-  quad(c: P2, p: P2) { const q = ap(this.m, p); this.segs.push({ k: 'P', ctrl: [ap(this.m, c), q], to: q }); this.cur = q; }
+  // pieces that are a point or a straight line are kept as exact lines (font files are full of zero-length and collinear curve pieces)
+  private same(a: P2, b: P2) { return Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-9 * Math.max(1, Math.abs(b[0]), Math.abs(b[1])); }
+  private straight(pts: P2[]) { const a = pts[0], b = pts[pts.length - 1], ex = b[0] - a[0], ey = b[1] - a[1], l = Math.hypot(ex, ey); if (l < 1e-12) return false; return pts.slice(1, -1).every((q) => Math.abs((q[0] - a[0]) * ey - (q[1] - a[1]) * ex) / l < 1e-9 * Math.max(1, l)) && pts.slice(1, -1).every((q) => ((q[0] - a[0]) * ex + (q[1] - a[1]) * ey) / (l * l) >= -1e-9 && ((q[0] - a[0]) * ex + (q[1] - a[1]) * ey) / (l * l) <= 1 + 1e-9); }
+  line(p: P2) { const q = ap(this.m, p); if (!this.same(this.cur, q)) this.segs.push({ k: 'L', to: q }); this.cur = q; }
+  cubic(c1: P2, c2: P2, p: P2) {
+    const q = ap(this.m, p), a = ap(this.m, c1), b = ap(this.m, c2);
+    if (this.same(this.cur, q) && this.same(this.cur, a) && this.same(this.cur, b)) return;
+    if (this.straight([this.cur, a, b, q])) this.segs.push({ k: 'L', to: q }); else this.segs.push({ k: 'B', c1: a, c2: b, to: q });
+    this.cur = q;
+  }
+  quad(c: P2, p: P2) {
+    const q = ap(this.m, p), a = ap(this.m, c);
+    if (this.same(this.cur, q) && this.same(this.cur, a)) return;
+    if (this.straight([this.cur, a, q])) this.segs.push({ k: 'L', to: q }); else this.segs.push({ k: 'P', ctrl: [a, q], to: q });
+    this.cur = q;
+  }
   /** SVG elliptical arc from the current (untransformed) point `from` to p. */
   arc(from: P2, rx: number, ry: number, phiDeg: number, large: boolean, sweep: boolean, p: P2) {
     if (rx === 0 || ry === 0) { this.line(p); return; }
@@ -206,13 +219,13 @@ export function reverseLoop(lp: Loop): Loop {
 }
 
 /** Scale loops to the unit square (stretched, as a relief tile is) with v up, then orient them by even-odd nesting. `flipY` for SVG (y down). */
-export function normaliseLoops(v: VectorRelief, flipY: boolean): VectorRelief {
+export function normaliseLoops(v: VectorRelief, flipY: boolean, margin = 0): VectorRelief {
   if (!v.loops.length) return v;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const pts = v.loops.map((l) => loopPoints(l, 24));
   for (const p of pts) for (const [x, y] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   const w = Math.max(1e-9, x1 - x0), h = Math.max(1e-9, y1 - y0);
-  const f = (p: P2): P2 => [(p[0] - x0) / w, flipY ? (y1 - p[1]) / h : (p[1] - y0) / h];
+  const k = 1 - 2 * margin, f = (p: P2): P2 => [margin + (k * (p[0] - x0)) / w, margin + (k * (flipY ? y1 - p[1] : p[1] - y0)) / h];
   const mapLoop = (lp: Loop): Loop => ({ start: f(lp.start), segs: lp.segs.map((s) => s.k === 'L' ? { k: 'L', to: f(s.to) } : s.k === 'A' ? { k: 'A', mid: f(s.mid), to: f(s.to) } : s.k === 'B' ? { k: 'B', c1: f(s.c1), c2: f(s.c2), to: f(s.to) } : { k: 'P', ctrl: s.ctrl.map(f), to: f(s.to) }) });
   // circular arcs only stay circles under a uniform stretch: a stretched arc becomes Bézier pieces
   const uniform = Math.abs(w - h) < 1e-9 * Math.max(w, h);
@@ -240,3 +253,17 @@ function arcsToBeziers(lp: Loop): Loop {
   return { start: lp.start, segs };
 }
 void sub;
+
+/** A font glyph path (opentype.js commands, y down) as closed loops. */
+export function pathToLoops(cmds: { type: string; x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number }[]): VectorRelief {
+  const pen = new Pen(I);
+  for (const c of cmds) {
+    if (c.type === 'M') pen.move([c.x!, c.y!]);
+    else if (c.type === 'L') pen.line([c.x!, c.y!]);
+    else if (c.type === 'Q') pen.quad([c.x1!, c.y1!], [c.x!, c.y!]);
+    else if (c.type === 'C') pen.cubic([c.x1!, c.y1!], [c.x2!, c.y2!], [c.x!, c.y!]);
+    else if (c.type === 'Z') pen.close();
+  }
+  pen.finish(false);
+  return { loops: pen.loops, notes: [] };
+}

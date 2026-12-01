@@ -28,17 +28,20 @@ async function save(name: string, data: Uint8Array) {
   catch (e) { if ((e as { code?: string })?.code === 'declined') throw Object.assign(new Error('declined'), { code: 'declined' }); throw e; }
 }
 
-// The CAD kernel (OpenCascade, 22 MB) ships as a separate gzip file (base64 text) next to the page and is unpacked only when a coaster
-// or a CAD export needs it.
+// The CAD kernel (OpenCascade, 22 MB wasm) travels inside the page as gzip + base64 text (<script type="text/plain" id="occt-b64">):
+// no file fetch can fail in any host. It is only decoded and started when a coaster, a stand or a CAD export needs it.
 async function cadWasm(): Promise<ArrayBuffer | null> {
+  const step = (m: string): never => { throw new Error(m); };
+  const el = document.getElementById('occt-b64');
+  if (!el || !el.textContent) step('the kernel data is not in the page');
+  let bin = '';
+  try { bin = atob(el!.textContent!.trim()); } catch (e) { step(`base64 decode failed (${(e as Error).message})`); }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (typeof DecompressionStream === 'undefined') step('this browser has no gzip support (DecompressionStream)');
   try {
-    const res = await fetch(new URL('occt.gz.b64.txt', location.href).href);
-    if (!res.ok) return null;
-    const b64 = (await res.text()).trim();
-    // base64 text (an allowed file type on every host) -> gzip bytes -> wasm bytes
-    const gz = await fetch(`data:application/octet-stream;base64,${b64}`);
-    return await new Response(gz.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  } catch { return null; }
+    return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  } catch (e) { return step(`unpacking failed (${(e as Error).message})`); }
 }
 
 const mem = new Map<string, unknown>();

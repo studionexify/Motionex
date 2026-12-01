@@ -7,7 +7,7 @@ import type { LayerEffect, LayerMode, MotionBrush, WaveShape } from '../plugins/
 import { effectPhase } from '../plugins/motionex/modifier';
 import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
 import { heightBytes, type HeightMap } from './reliefs';
-import { fileToMap, fileToVector, textToMap } from './relief-import';
+import { fileToMap, fileToVector, textToMap, textToVector } from './relief-import';
 import { caseHeight, COASTER_SHAPES } from './coaster';
 import { DEFAULT_SLICE, nozzleLimits, unpackSegs, wallLines, motionSamples, newZone, PRINTERS, slice, type GenResult, type MotionZone, type SliceSettings } from './generator';
 import { StudioView, type ColorBy, type PathStyle } from './viewport';
@@ -204,7 +204,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   view.onCadStatus = (st, info) => {
     cadNote.hidden = st === 'idle';
     cadNote.className = `mxs-cadnote ${st === 'unsupported' ? 'failed' : st}`;
-    cadNote.textContent = st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'unsupported' ? `No exact CAD form for this pattern yet (${info ?? ''}). Showing the quick preview; export uses the simplified solid.` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the quick preview; STEP uses the simplified solid.` : '';
+    cadNote.textContent = st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'unsupported' ? `No exact CAD form for this pattern yet (${info ?? ''}). Showing the plain plate and case without relief; export uses the simplified solid.` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the plain plate and case without relief; STEP uses the simplified solid.` : '';
   };
   const estCard = h('div', { class: 'mxs-est' });
   const viewBar = h('div', { class: 'mxs-viewbar' });
@@ -716,7 +716,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       const up = h('button', { class: 'mxs-btn mxs-wide' }, icon('export'), 'Upload image, SVG or DXF…'); up.onclick = () => fileIn.click();
       const txt = h('input', { type: 'text', placeholder: 'Text or monogram', value: importText, 'aria-label': 'Relief text' }) as HTMLInputElement; txt.oninput = () => (importText = txt.value);
       const font = select<string>([['Georgia, serif', 'Serif'], ['system-ui, sans-serif', 'Sans'], ['"Courier New", monospace', 'Mono'], ['"Brush Script MT", cursive', 'Script'], ['Impact, sans-serif', 'Bold']], () => importFont, (v) => (importFont = v));
-      const useTxt = h('button', { class: 'mxs-btn mxs-sm' }, 'Use text'); useTxt.onclick = () => { if (importText.trim()) useMap(textToMap(importText, importFont, importOpts)); };
+      const useTxt = h('button', { class: 'mxs-btn mxs-sm' }, 'Use text'); useTxt.onclick = () => { if (importText.trim()) { useMap(textToMap(importText, importFont, importOpts), textToVector(importText, importFont) ?? undefined); status.textContent = 'Text kept as exact letter outlines.'; } };
       const prev = rl.kind === 'image' && rl.map ? mapPreview(rl.map) : null;
       right.append(group('Your own relief', fileIn, prev, up, h('div', { class: 'mxs-inl' }, txt, font, useTxt),
         row('Soften edges', num(() => importOpts.soften, (v) => (importOpts.soften = v), 0, 8, 0.5, 'px')),
