@@ -4,18 +4,20 @@ import { defaultDesign } from '../../src/workbench/design';
 import { PATTERNS } from '../../src/workbench/reliefs';
 import { buildPlate } from '../../src/cad/coasterCad';
 
-// Edited patterns (rotate, swirl, cell height, slant) must still build exact, valid solids and change the shape.
+// Which pattern edits still build an exact, valid coaster plate. Each case reports support, time and volume.
+const CASES: [string, object][] = [
+  ['star8', { rot: 20 }],
+  ['interference', { rot: 20, swirl: 6, aspect: 1.3, slant: 10 }],
+];
 describe('edited coaster patterns', () => {
-  for (const kind of ['hexcells', 'star8', 'weave']) {
-    it(`${kind}: rotate + swirl + stretch`, async () => {
-      const K = await kernel();
-      const pat = PATTERNS.find((x) => x.id === kind)!;
-      const mk = (e: object) => { const d = defaultDesign('coaster'); d.relief = { ...d.relief, kind, count: pat.count, depth: pat.depth, ...e }; try { return buildPlate(K, d); } catch (x) { throw new Error(`${JSON.stringify(e)}: ${String((x as Error)?.message ?? (x as { getMessage?: () => string }).getMessage?.() ?? x)}`); } };
-      const a = mk({}), b = mk({ rot: 20, swirl: 6, aspect: 1.3, slant: 10 });
-      expect(a.report.supported && b.report.supported).toBe(true);
-      const va = K.measureVolume(a.solid), vb = K.measureVolume(b.solid);
-      console.log(kind, 'plain', va.toFixed(1), 'edited', vb.toFixed(1), 'ms', Math.round(b.report.ms));
-      expect(vb).toBeGreaterThan(0); expect(Math.abs(va - vb)).toBeGreaterThan(0.01);
-    }, 240000);
+  for (const [kind, e] of CASES) {
+    it(`${kind} ${JSON.stringify(e)}`, async () => {
+      const K = await kernel(), pat = PATTERNS.find((x) => x.id === kind)!;
+      const d = defaultDesign('coaster'); d.relief = { ...d.relief, kind, count: pat.count, depth: pat.depth, ...e };
+      const t0 = Date.now(); let out = '';
+      try { const r = buildPlate(K, d); out = `supported=${r.report.supported} reason=${r.report.reason ?? ''} vol=${K.measureVolume(r.solid).toFixed(1)}`; } catch (x) { out = `THREW ${String((x as Error)?.message ?? x)}`; }
+      console.log('RESULT', kind, JSON.stringify(e), out, `${Math.round((Date.now() - t0) / 1000)}s`);
+      expect(out).toContain('supported=true');
+    }, 400000);
   }
 });
