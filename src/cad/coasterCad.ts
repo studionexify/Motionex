@@ -37,13 +37,25 @@ function prismoid(K: Kernel, a: P2[], za: number, b: P2[], zb: number): Shape {
   return K.makeSolid([K.weldShellsAndFaces(faces)] as never) as Shape;
 }
 
+/** Centre and radius when the loop is a circle (two exact half arcs). */
+function circleOf(lp: Loop): { c: P2; r: number } | null {
+  if (lp.segs.length !== 2 || lp.segs[0].k !== 'A' || lp.segs[1].k !== 'A') return null;
+  const a = lp.start, b = lp.segs[0].to;
+  return { c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], r: Math.hypot(a[0] - b[0], a[1] - b[1]) / 2 };
+}
+/** Cone (or cylinder) between radius ra at za and rb at zb around the vertical axis through c: a revolved profile, exact conical faces. */
+function coneSolid(K: Kernel, c: P2, ra: number, za: number, rb: number, zb: number): Shape {
+  const pts: [number, number, number][] = [[c[0], c[1], za], [c[0] + ra, c[1], za], [c[0] + rb, c[1], zb], [c[0], c[1], zb]];
+  return (K as any).revolution(K.makePolygon(pts), [c[0], c[1], 0], [0, 0, 1], 360) as Shape;   // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
 /** The plate (origin at its centre, z from 0 up), or null with a reason when the pattern has no exact outline form yet. */
 export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateReport } {
   const t0 = performance.now(), c = d.coaster!, rl = d.relief, T = c.thickness;
   const outline = outlineLoop(c);
   let body: Shape = K.basicFaceExtrusion(K.makeFace(loopWire(K, outline, 0)), new K.Vector([0, 0, T])) as Shape;
   const report: PlateReport = { levels: 0, loops: 0, supported: true, ms: 0, laps: {} };
-  let lastT = performance.now(); const lap = (k: string) => { const n = performance.now(); report.laps![k] = Math.round(n - lastT); lastT = n; };
+  let lastT = performance.now(); const lap = (k: string) => { const n = performance.now(); report.laps![k] = Math.round(n - lastT); lastT = n; (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`LAP ${k} ${report.laps![k]}`); };
   const reliefOn = rl.kind !== 'smooth' && rl.depth !== 0;
   if (!reliefOn) { report.ms = performance.now() - t0; return { solid: body, report }; }
   const cell = c.diameter / Math.max(1, Math.round(rl.count)), pat = planarPattern(rl, cell), g = pat.geo, p = rl.kind === 'image' ? null : PATTERNS.find((x) => x.id === rl.kind);
@@ -52,10 +64,10 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   const base = g.base < 0.06 ? 0 : g.base;   // base is a histogram-bucket centre: ~0 means flat
   if (base > 0 && c.mode === 'through') return unsupported('stepped pattern cut through');
   const through = c.mode === 'through', bev = pat.bev, dep = Math.min(rl.depth, through ? T : c.mode === 'deboss' ? T - 0.8 : 6);
-  const R = c.diameter / 2 * 1.08, win = R / cell + 1.2, seed = pat.seed, invert = !!rl.invert;
+  const R = c.diameter / 2 * 1.04, win = R / cell + 0.7, seed = pat.seed, invert = !!rl.invert;
   const sh = rl.sharp ?? 1;
   const field = (u: number, v: number) => { const raw = p.fn(u, v, seed), f = sh !== 1 ? Math.max(0, Math.min(1, raw)) ** sh : raw; return invert ? -f : f; };
-  const res = Math.max(32, Math.min(96, Math.ceil(cell / 0.25)));
+  const res = Math.max(24, Math.min(80, Math.ceil(cell / 0.3)));
   const tools: { solid: Shape; pts: P2[] }[] = [];
   const mm = (lp: Loop) => scaleLoop(lp, cell);
   // stepped patterns: the whole relief area first sits at the base level, then every level rises (or sinks) from the one below
@@ -68,7 +80,11 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
     const step = Math.abs(lv.step - 1) < 0.04 ? 1 : lv.step, hAfter = hBefore + step;   // plateau heights come from histogram buckets: ≈1 means a full step
     const zFrom = T + sign * dep * hBefore, zTo = T + sign * dep * hAfter; hBefore = hAfter;
     void li;
+    const olPts = loopPoints(outline, 12);
     for (const reg of regions(loops)) {
+      // regions that never touch the plate (partial shapes cut by the trace window) are not built
+      const rp = loopPoints(mm(reg.outer), 4);
+      if (!rp.some((q) => inside(q, olPts)) && !inside(olPts[0], rp) && !olPts.some((q) => inside(q, rp))) continue;
       const z0 = zFrom, z1 = zTo;
       if (through) {
         const face = K.makeFace(loopWire(K, mm(reg.outer), -1), reg.holes.map((h) => loopWire(K, mm(h), -1)));
@@ -77,17 +93,24 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
       // wall of the pocket/boss: ruled between the region grown by half the bevel (at the plate surface) and shrunk by half (at the floor/top)
       // both offsets come from the same loop analytically (offset.ts), so they have the same edges and loft cleanly
       const off = (lp: Loop, z: number, d: number, hole: boolean) => loopWire(K, offsetLoop(mm(lp), hole ? -d : d), z);
+      (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`TOOL ${tools.length} z ${z0.toFixed(2)}->${z1.toFixed(2)}`);
+      const cO = circleOf(mm(reg.outer)), cH = reg.holes.map((h) => circleOf(mm(h)));
+      if (cO && cO.r > bev / 2 + 1e-3 && cH.every((h) => h && h.r > bev / 2 + 1e-3)) {
+        let solid = coneSolid(K, cO.c, cO.r + bev / 2, z0, cO.r - bev / 2, z1);
+        if (cH.length) solid = solid.cut(K.makeCompound((cH as { c: P2; r: number }[]).map((h) => coneSolid(K, h.c, h.r - bev / 2, z0, h.r + bev / 2, z1))) as never) as Shape;
+        tools.push({ solid, pts: loopPoints(mm(reg.outer), 4) }); continue;
+      }
       const polyO = polygonOf(mm(reg.outer)), polyH = reg.holes.map((h) => polygonOf(mm(h)));
       if (polyO && polyH.every(Boolean)) {
         // straight-edged region: exact mitred offsets and planar faces
         let solid = prismoid(K, offsetPolygon(polyO, bev / 2), z0, offsetPolygon(polyO, -bev / 2), z1);
-        for (const hp of polyH as P2[][]) { const cw = hp; solid = solid.cut(prismoid(K, offsetPolygon([...cw].reverse(), -bev / 2).reverse(), z0, offsetPolygon([...cw].reverse(), bev / 2).reverse(), z1)); }
+        if (polyH.length) solid = solid.cut(K.makeCompound((polyH as P2[][]).map((cw) => prismoid(K, offsetPolygon([...cw].reverse(), -bev / 2).reverse(), z0, offsetPolygon([...cw].reverse(), bev / 2).reverse(), z1))) as never) as Shape;
         tools.push({ solid, pts: loopPoints(mm(reg.outer), 4) }); continue;
       }
       try {
         let solid = K.loft([off(reg.outer, z0, bev / 2, false), off(reg.outer, z1, -bev / 2, false)], { ruled: true }) as Shape;
         if (!(K.measureVolume(solid) > 0)) throw new Error('bad loft');
-        for (const h of reg.holes) solid = solid.cut(K.loft([off(h, z0, bev / 2, true), off(h, z1, -bev / 2, true)], { ruled: true }) as Shape);
+        if (reg.holes.length) solid = solid.cut(K.makeCompound(reg.holes.map((h) => K.loft([off(h, z0, bev / 2, true), off(h, z1, -bev / 2, true)], { ruled: true }) as Shape)) as never) as Shape;
         tools.push({ solid, pts: loopPoints(mm(reg.outer), 4) });
       } catch {
         // a feature too narrow for the bevel: straight walls

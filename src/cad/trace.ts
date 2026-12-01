@@ -4,9 +4,16 @@
 //    the formula's level set to ~1e-9 cell.
 // 3. loops are cut at their corners (where the true tangent jumps) and each run between corners becomes a straight
 //    line when it is straight, otherwise Hermite–Bézier pieces checked against the traced points.
-// Loops come out counter-clockwise around the region where f > iso (holes clockwise), in the coordinates the formula
+// Loops come out counter-clockwise around the region where f > iso (holes clockwise; checked on a disk in the tests), in the coordinates the formula
 // is given in.
-import { bezierPoint, hermiteSegs, type Loop, type P2, type Seg } from './curves';
+import { bezierPoint, circleLoop, fitBezierLS, hermiteSegs, type Loop, type P2, type Seg } from './curves';
+
+function maxDevToBezier(pts: P2[], ctrl: P2[]): number {
+  const poly: P2[] = []; for (let k = 0; k <= 96; k++) poly.push(bezierPoint(ctrl, k / 96));
+  let worst = 0;
+  for (const p of pts) { let best = Infinity; for (let k = 0; k < poly.length - 1; k++) { const q = poly[k], r = poly[k + 1], ex = r[0] - q[0], ey = r[1] - q[1], l2 = ex * ex + ey * ey || 1e-18, t = Math.max(0, Math.min(1, ((p[0] - q[0]) * ex + (p[1] - q[1]) * ey) / l2)); best = Math.min(best, Math.hypot(p[0] - q[0] - ex * t, p[1] - q[1] - ey * t)); } worst = Math.max(worst, best); }
+  return worst;
+}
 
 export type Field = (u: number, v: number) => number;
 export interface TraceOpts { u0: number; u1: number; v0: number; v1: number; /** samples per unit of u / v */ res: number; iso: number; tol: number }
@@ -15,8 +22,21 @@ export interface TraceOpts { u0: number; u1: number; v0: number; v1: number; /**
 export function levelLoops(f: Field, o: TraceOpts): P2[][] {
   const h = 1 / o.res, nu = Math.ceil((o.u1 - o.u0) * o.res) + 3, nv = Math.ceil((o.v1 - o.v0) * o.res) + 3;
   const U = (j: number) => o.u0 + (j - 1) * h, V = (i: number) => o.v0 + (i - 1) * h;
-  const val = new Float32Array(nu * nv);
-  for (let i = 0; i < nv; i++) for (let j = 0; j < nu; j++) val[i * nu + j] = (i === 0 || j === 0 || i === nv - 1 || j === nu - 1) ? -1 : f(U(j), V(i)) - o.iso;   // a rim of "outside" closes every loop
+  const val = new Float32Array(nu * nv).fill(NaN);
+  // Coarse-to-fine sampling: the formula is evaluated on a grid 3× coarser first, and only the cells where it comes close to the level
+  // (or changes sign) are sampled finely. Crossings are still located on the true formula afterwards, so accuracy is unchanged.
+  const S = 3, at = (i: number, j: number) => ((i === 0 || j === 0 || i === nv - 1 || j === nu - 1) ? -1 : f(U(j), V(i)) - o.iso);
+  const cv = Math.ceil((nv - 1) / S), cu = Math.ceil((nu - 1) / S), coarse = new Float32Array((cv + 1) * (cu + 1));
+  for (let I = 0; I <= cv; I++) for (let J = 0; J <= cu; J++) { const i = Math.min(nv - 1, I * S), j = Math.min(nu - 1, J * S); coarse[I * (cu + 1) + J] = at(i, j); val[i * nu + j] = coarse[I * (cu + 1) + J]; }
+  for (let I = 0; I < cv; I++) for (let J = 0; J < cu; J++) {
+    const a = coarse[I * (cu + 1) + J], b = coarse[I * (cu + 1) + J + 1], c = coarse[(I + 1) * (cu + 1) + J + 1], d = coarse[(I + 1) * (cu + 1) + J];
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d), flat = (lo > 0 || hi < 0) && hi - lo < 0.2 && Math.min(Math.abs(lo), Math.abs(hi)) > 0.12;
+    const m = (a + b + c + d) / 4;
+    for (let i = I * S; i <= Math.min(nv - 1, (I + 1) * S); i++) for (let j = J * S; j <= Math.min(nu - 1, (J + 1) * S); j++) {
+      if (!Number.isNaN(val[i * nu + j])) continue;
+      val[i * nu + j] = flat && i > 0 && j > 0 && i < nv - 1 && j < nu - 1 ? m : at(i, j);
+    }
+  }
   const crossing = new Map<number, number>(), pts: P2[] = [];
   // crossing on the edge between grid points a→b (horizontal: kind 0 at (i,j)-(i,j+1); vertical: kind 1 at (i,j)-(i+1,j))
   const edgePoint = (i: number, j: number, kind: 0 | 1): number => {
@@ -24,7 +44,7 @@ export function levelLoops(f: Field, o: TraceOpts): P2[][] {
     const ax = U(j), ay = V(i), bx = kind === 0 ? U(j + 1) : ax, by = kind === 0 ? ay : V(i + 1);
     let lo = 0, hi = 1, flo = val[i * nu + j];
     const border = i === 0 || j === 0 || i === nv - 1 || j === nu - 1 || (kind === 0 ? j + 1 === nu - 1 : i + 1 === nv - 1);
-    if (!border) for (let it = 0; it < 40; it++) {
+    if (!border) for (let it = 0; it < 28; it++) {
       const m = (lo + hi) / 2, fm = f(ax + (bx - ax) * m, ay + (by - ay) * m) - o.iso;
       if (fm > 0 === flo > 0) { lo = m; flo = fm; } else hi = m;
       if (hi - lo < 1e-12) break;
@@ -62,7 +82,7 @@ export function levelLoops(f: Field, o: TraceOpts): P2[][] {
     if (seen.has(start)) continue;
     const loop: P2[] = []; let cur = start;
     while (!seen.has(cur)) { seen.add(cur); loop.push(pts[cur]); const n = next.get(cur); if (n === undefined) break; cur = n; }
-    if (loop.length >= 4 && cur === start) loops.push(loop);
+    if (loop.length >= 4 && cur === start) loops.push(loop.reverse());   // the walk keeps f > iso on its right: reversed, islands run counter-clockwise and holes clockwise
   }
   return loops;
 }
@@ -86,6 +106,12 @@ export function fitRun(pts: P2[], tans: P2[], tol: number): Seg[] {
   let straight = true;
   for (const p of pts) if (lineDev(p, a, b) > tol) { straight = false; break; }
   if (straight) return [{ k: 'L', to: b }];
+  // one smooth higher-degree Bézier through the points (least squares, chord-length parameter), when it is within tol
+  for (const deg of [5, 7, 9]) {
+    if (pts.length < deg * 2) break;
+    const ctrl = fitBezierLS(pts, deg); if (!ctrl) continue;
+    if (maxDevToBezier(pts, ctrl) <= tol) return [{ k: 'P', ctrl: ctrl.slice(1), to: ctrl[ctrl.length - 1] }];
+  }
   // arc-length parameter over the traced points; the piece is a Hermite cubic with the true end tangents
   const s: number[] = [0]; for (let i = 1; i < pts.length; i++) s.push(s[i - 1] + dist(pts[i - 1], pts[i]));
   const L = s[s.length - 1], ta = tans[0], tb = tans[tans.length - 1], h = L / 3;
@@ -101,6 +127,12 @@ export function fitRun(pts: P2[], tans: P2[], tol: number): Seg[] {
 /** Turn one traced polyline into an exact-segment loop: corners found from the true tangent, runs fitted. */
 export function fitLoop(f: Field, poly: P2[], iso: number, tol: number, spacing: number): Loop {
   const n = poly.length, hT = spacing * 0.05;
+  { // a loop whose every point sits on one circle is a circle: two exact arcs
+    let cx = 0, cy = 0; for (const q of poly) { cx += q[0]; cy += q[1]; } cx /= n; cy /= n;
+    let r = 0; for (const q of poly) r += hyp(q[0] - cx, q[1] - cy); r /= n;
+    let dev = 0; for (const q of poly) dev = Math.max(dev, Math.abs(hyp(q[0] - cx, q[1] - cy) - r));
+    if (r > 0 && dev <= tol && polyArea(poly) > 0) { const c0 = circleLoop(r); return { start: [cx + r, cy], segs: c0.segs.map((g) => g.k === 'A' ? { k: 'A', mid: [g.mid[0] + cx, g.mid[1] + cy], to: [g.to[0] + cx, g.to[1] + cy] } as Seg : g) }; }
+  }
   const tans = poly.map((p) => tangentAt(f, p, iso, hT));
   const turn = (i: number) => { const a = tans[i], b = tans[(i + 1) % n]; return Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))); };
   const turns = Array.from({ length: n }, (_, i) => turn(i));

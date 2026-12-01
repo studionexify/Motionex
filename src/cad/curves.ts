@@ -103,3 +103,27 @@ export function bezierSegs(P: (t: number) => P2, t0: number, t1: number, tol = T
   const tm = (t0 + t1) / 2;
   return [...bezierSegs(P, t0, tm, tol, deg, depth + 1), ...bezierSegs(P, tm, t1, tol, deg, depth + 1)];
 }
+
+/** Least-squares degree-n Bézier through points (chord-length parameter, end points fixed); null when the system is degenerate. */
+export function fitBezierLS(pts: P2[], n: number): P2[] | null {
+  const m = pts.length, u: number[] = [0];
+  for (let i = 1; i < m; i++) u.push(u[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = u[m - 1]; if (L < 1e-12) return null;
+  for (let i = 0; i < m; i++) u[i] /= L;
+  const p0 = pts[0], pn = pts[m - 1], k = n - 1;
+  const B = u.map((t) => Array.from({ length: k }, (_, i) => bern(n, i + 1, t)));
+  const N = Array.from({ length: k }, (_, i) => Array.from({ length: k }, (_, j) => B.reduce((a, row) => a + row[i] * row[j], 0)));
+  const solve = (c: 0 | 1) => {
+    const rhs = u.map((t, r) => pts[r][c] - bern(n, 0, t) * p0[c] - bern(n, n, t) * pn[c]);
+    const a = N.map((row, i) => [...row, B.reduce((acc, r, q) => acc + r[i] * rhs[q], 0)]);
+    for (let col = 0; col < k; col++) {
+      let pv = col; for (let r = col + 1; r < k; r++) if (Math.abs(a[r][col]) > Math.abs(a[pv][col])) pv = r;
+      if (Math.abs(a[pv][col]) < 1e-14) return null;
+      [a[col], a[pv]] = [a[pv], a[col]];
+      for (let r = col + 1; r < k; r++) { const f = a[r][col] / a[col][col]; for (let q = col; q <= k; q++) a[r][q] -= f * a[col][q]; }
+    }
+    const x = new Array(k).fill(0); for (let r = k - 1; r >= 0; r--) { let v = a[r][k]; for (let q = r + 1; q < k; q++) v -= a[r][q] * x[q]; x[r] = v / a[r][r]; } return x;
+  };
+  const x = solve(0), y = solve(1); if (!x || !y) return null;
+  return [p0, ...x.map((v, i) => [v, y[i]] as P2), pn];
+}
