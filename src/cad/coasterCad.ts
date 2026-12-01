@@ -127,11 +127,9 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
     const prisms = regions(loops).map((reg) => K.basicFaceExtrusion(K.makeFace(loopWire(K, scaleLoop(reg.outer, cell), -1), reg.holes.map((h) => loopWire(K, scaleLoop(h, cell), -1))), new K.Vector([0, 0, T + dep + 8])) as Shape);
     const regionA = K.makeCompound(prisms) as Shape;
     const outlinePrism = K.basicFaceExtrusion(K.makeFace(loopWire(K, outline, 0)), new K.Vector([0, 0, T + dep + 6])) as Shape;
-    // no clean-up pass after each step (simplify: false): merging same-surface faces is a large share of the time, and nothing here needs it
-    const NO = { simplify: false } as never;
-    const plateA = (outlinePrism as any).intersect(underA as never, NO) as Shape, partA = (plateA as any).intersect(regionA as never, NO) as Shape; lap('side A');   // eslint-disable-line @typescript-eslint/no-explicit-any
-    const plateB = (outlinePrism as any).intersect(underB as never, NO) as Shape, partB = (plateB as any).cut(regionA as never, NO) as Shape; lap('side B');   // eslint-disable-line @typescript-eslint/no-explicit-any
-    const plate = (partA as any).fuse(partB as never, NO) as Shape; lap('join');   // eslint-disable-line @typescript-eslint/no-explicit-any
+    const plateA = outlinePrism.intersect(underA as never) as Shape, partA = plateA.intersect(regionA as never) as Shape; lap('side A');
+    const plateB = outlinePrism.intersect(underB as never) as Shape, partB = plateB.cut(regionA as never) as Shape; lap('side B');
+    const plate = partA.fuse(partB as never) as Shape; lap('join');
     const v = K.measureVolume(plate), vPlain = K.measureVolume(body);
     (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`HYBRID v=${v.toFixed(1)} plain=${vPlain.toFixed(1)} valid=${isValidShape(K, plate)}`);
     if (!(v > 0) || !isValidShape(K, plate) || Math.abs(v - vPlain) > vPlain * 0.5) return unsupported('the kernel could not combine the hybrid relief with the plate');
