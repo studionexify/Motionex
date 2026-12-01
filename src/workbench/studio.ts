@@ -8,7 +8,7 @@ import { effectPhase } from '../plugins/motionex/modifier';
 import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, warpable, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
 import { heightBytes, type HeightMap } from './reliefs';
 import { fileToMap, fileToVector, textToMap, textToVector } from './relief-import';
-import { offers, sanitizeDesign } from '../cad/allowed';
+import { offers, sanitizeDesign, EXACT_PATTERNS } from '../cad/allowed';
 import { patternGeo } from './patterngeo';
 import { caseHeight, COASTER_SHAPES } from './coaster';
 import { DEFAULT_SLICE, nozzleLimits, unpackSegs, wallLines, motionSamples, newZone, PRINTERS, slice, type GenResult, type MotionZone, type SliceSettings } from './generator';
@@ -852,7 +852,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
           const grid = h('div', { class: 'mxs-chips mxs-chips-3' });
           for (const r of list.filter((x) => x.group === g)) {
             const b = h('button', { class: `mxs-chip mxs-rchip${rl.kind === r.id ? ' on' : ''}`, title: `${r.name} · ${r.group}` }, reliefIcon(r.id), h('span', {}, r.name));
-            b.onclick = () => { const o = D().relief; D().relief = { ...o, kind: r.id, count: r.count, depth: r.depth, rot: undefined, swirl: undefined, spiral: undefined, aspect: undefined, slant: undefined, rowShift: undefined, sharp: undefined, invert: undefined }; dChange(); renderPanel(); };
+            b.onclick = () => { const o = D().relief; D().relief = { ...o, kind: r.id, count: r.count, depth: r.depth, rot: undefined, swirl: undefined, spiral: undefined, aspect: undefined, slant: undefined, rowShift: undefined, sharp: undefined, invert: undefined }; sanitizeDesign(D()); dChange(); renderPanel(); };
             grid.append(b);
           }
           chips.append(grid);
@@ -867,7 +867,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         const custom = !RELIEFS.some((x) => x.id === rl.kind);
         const warpOk = !(M && D().coaster && !warpable(rl));   // imported drawings and sharp-edged patterns are cut as exact outlines: only smooth patterns can be turned, swirled or stretched
         right.append(group(`Edit · ${ALL_RELIEFS.find((x) => x.id === rl.kind)?.name ?? (rl.kind === 'image' ? 'Imported' : rl.kind)}`,
-          D().coaster ? row('Relief', seg<'emboss' | 'deboss' | 'through'>([['emboss', 'Raised'], ['deboss', 'Carved'], ...(M && (() => { try { const g = D().relief.kind === 'image' ? null : patternGeo(D().relief.kind, 1, 'x'); return !!g && g.base > 0.06; } catch { return false; } })() ? [] : [['through', 'Cut through'] as ['through', string]])], () => D().coaster!.mode, (v) => { D().coaster!.mode = v; dChange(); renderPanel(); })) : null,
+          D().coaster ? row('Relief', seg<'emboss' | 'deboss' | 'through'>([['emboss', 'Raised'], ['deboss', 'Carved'], ...(M && (() => { try { const g = D().relief.kind === 'image' ? null : patternGeo(D().relief.kind, 1, 'x'); return (!!g && g.base > 0.06) || (D().relief.kind !== 'image' && !EXACT_PATTERNS.has(D().relief.kind)); } catch { return false; } })() ? [] : [['through', 'Cut through'] as ['through', string]])], () => D().coaster!.mode, (v) => { D().coaster!.mode = v; dChange(); renderPanel(); })) : null,
           D().coaster ? row('Plain border', num(() => D().coaster!.border, (v) => (D().coaster!.border = v), 0, 20, 0.5, 'mm', dChange)) : null,
           D().coaster ? null : row('Relief on', seg<'outside' | 'inside' | 'both'>([['outside', 'Outside'], ['inside', 'Inside'], ['both', 'Both']], () => rl.side ?? 'outside', (v) => { rl.side = v; dChange(); renderPanel(); })),
           D().coaster ? null : row('Direction', seg<'raised' | 'carved'>([['raised', 'Raised'], ['carved', 'Carved']], () => (rl.depth < 0 ? 'carved' : 'raised'), (v) => { rl.depth = Math.abs(rl.depth) * (v === 'carved' ? -1 : 1); dChange(); renderPanel(); })),
