@@ -101,6 +101,8 @@ const ICON: Record<string, string> = {
   coaster: 'M3 9c0-2 4-3.5 9-3.5S21 7 21 9v1.5c0 2-4 3.5-9 3.5S3 12.5 3 10.5zM3 13.5c0 2 4 3.5 9 3.5s9-1.5 9-3.5',
   vase: 'M8 3h8M9 3c0 3-4 5-4 10a7 7 0 0 0 14 0c0-5-4-7-4-10', pendant: 'M12 2v5M5 17a7 7 0 0 1 14 0zM10 20h4', shade: 'M7 4h10l3 11H4zM12 15v5M8 20h8', bowl: 'M3 10h18a9 7 0 0 1-18 0zM8 21h8',
 };
+/** Colours of the small canvas icons: orange in the Studio, green in the Modeller. */
+const PAL = { c: '#ef6c2a', f: 'rgba(239,108,42,0.14)', f2: 'rgba(239,108,42,0.18)' };
 const icon = (n: string, s = 15) => { const w = document.createElement('span'); w.className = 'mxs-ic'; w.innerHTML = `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[n]}"/></svg>`; return w; };
 const fmtTime = (s: number) => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`; };
 
@@ -147,6 +149,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const redo = () => { if (!future.length) return; past.push(JSON.stringify([S.design, S.zones, S.rules])); restore(future.pop()!); };
 
   root.classList.add('mxs'); root.innerHTML = '';
+  if (M) { root.classList.add('mxs-m'); Object.assign(PAL, { c: '#2f8a1d', f: 'rgba(120,200,50,0.22)', f2: 'rgba(120,200,50,0.26)' }); }
   if (S.theme) root.dataset.theme = S.theme;
 
   // ───────── top bar
@@ -166,6 +169,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const SCALE_KEY = 'motionex.uiScale';
   let uiScale = (() => { try { return Math.min(2.5, Math.max(0.2, +(localStorage.getItem(SCALE_KEY) ?? 1) || 1)); } catch { return 1; } })();
   const applyScale = () => { root.style.setProperty('--mxs-ui', String(uiScale)); try { localStorage.setItem(SCALE_KEY, String(uiScale)); } catch { /* blocked */ } };
+  const setScalePct = (v: number) => { uiScale = Math.min(250, Math.max(20, Math.round(v))) / 100; applyScale(); };
   const settingsB = h('button', { class: 'mxs-ib', title: 'Settings', 'aria-label': 'Settings' }, icon('gear'));
   const settingsPop = h('div', { class: 'mxs-pop mxs-settings', hidden: true });
   const renderSettings = () => {
@@ -173,22 +177,121 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const pct = Math.round(uiScale * 100);
     const r = h('input', { type: 'range', min: '20', max: '250', step: '5', value: String(pct), 'aria-label': 'Interface scale' }) as HTMLInputElement;
     const n = h('input', { type: 'number', min: '20', max: '250', step: '5', value: String(pct), 'aria-label': 'Interface scale percent' }) as HTMLInputElement;
-    const set = (v: number) => { uiScale = Math.min(250, Math.max(20, Math.round(v))) / 100; r.value = n.value = String(Math.round(uiScale * 100)); applyScale(); };
+    const set = (v: number) => { setScalePct(v); r.value = n.value = String(Math.round(uiScale * 100)); };
     r.oninput = () => set(+r.value); n.onchange = () => set(+n.value);
     const presets = h('div', { class: 'mxs-btnrow' }, ...[50, 75, 100, 125, 150, 200].map((v) => { const b = h('button', { class: `mxs-btn mxs-sm${pct === v ? ' on' : ''}` }, `${v}%`); b.onclick = () => { set(v); renderSettings(); }; return b; }));
     settingsPop.append(h('div', { class: 'mxs-pop-h' }, 'Interface scale'), h('div', { class: 'mxs-num mxs-scale' }, r, n, h('span', { class: 'mxs-unit' }, '%')), presets,
-      h('small', { class: 'mxs-muted' }, 'Scales every panel, button and text. 100% suits a 2560×1440 screen at 100% system scaling.'));
+      ...(M ? [] : [h('small', { class: 'mxs-muted' }, 'Scales every panel, button and text. 100% suits a 2560×1440 screen at 100% system scaling.')]));
   };
   settingsB.onclick = (e) => { e.stopPropagation(); settingsPop.hidden = !settingsPop.hidden; if (!settingsPop.hidden) renderSettings(); };
   const closeSettings = (e: MouseEvent) => { if (!settingsPop.hidden && !settingsPop.contains(e.target as Node) && e.target !== settingsB) settingsPop.hidden = true; };
   document.addEventListener('mousedown', closeSettings);
   applyScale();
   const topExport = h('button', { class: 'mxs-btn mxs-accent', title: 'Download the model in the chosen format' }, icon('export', 16), 'Export');
-  const top = h('header', { class: 'mxs-top' },
-    h('div', { class: 'mxs-brand' }, h('b', {}, 'Motionex'), h('small', {}, M ? 'Modeller' : 'Studio'), h('span', { class: 'mxs-popwrap' }, settingsB, settingsPop)),
-    h('div', { class: 'mxs-tgroup' }, undoB, redoB, nameIn, saveB),
-    M ? h('div', { class: 'mxs-grow' }) : steps,
-    h('div', { class: 'mxs-tgroup mxs-right' }, surpriseB, M ? null : printerBox, M ? null : sliceTopB, M ? topExport : null, themeB));
+  // ───────── Modeller chrome: menu bar on top, hover help in a status bar underneath (so nothing ever sits on the work)
+  const statusTip = h('span', { class: 'mxs-st-tip', 'aria-live': 'polite' });
+  const statusModel = h('span', { class: 'mxs-st-model' });
+  let tipBase = '', toastTimer = 0;
+  const setTip = (t: string) => { statusTip.textContent = t || tipBase; };
+  const toast = (t: string) => { clearTimeout(toastTimer); tipBase = t; statusTip.textContent = t; toastTimer = window.setTimeout(() => { tipBase = ''; statusTip.textContent = ''; }, 2800); };
+  /** The help text for an element: its own title / data-tip, or the nearest ancestor's. Titles are moved so no native tooltip ever covers anything. */
+  const tipOf = (el: Element | null): string => {
+    for (let e = el as HTMLElement | null; e && e !== root; e = e.parentElement) {
+      const t = e.getAttribute?.('title');
+      if (t) { e.dataset.tip = t; e.removeAttribute('title'); if (!e.hasAttribute('aria-label') && !e.textContent?.trim()) e.setAttribute('aria-label', t); }
+      const d = e.dataset?.tip || e.querySelector?.(':scope > .mxs-tipped')?.textContent;
+      if (d) return d;
+    }
+    return '';
+  };
+  const tipify = (el: HTMLElement) => { for (const n of el.querySelectorAll<HTMLElement>('.mxs-hint:not(.mxs-amber):not(.mxs-live), .mxs-rhint')) if (n.textContent?.trim()) n.classList.add('mxs-tipped'); };
+  const backB = h('button', { class: 'mxs-btn mxs-back', hidden: true }, icon('chev', 13), 'Back to design'); backB.onclick = () => { S.rail = 'studio'; renderAll(); };
+  const LAYOUT_KEY = 'modeller.layout.v1';
+  const layout: { strip: boolean; panel: boolean } = (() => { try { return { strip: true, panel: true, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') }; } catch { return { strip: true, panel: true }; } })();
+  const applyLayout = () => { root.classList.toggle('mxs-nostrip', !layout.strip); root.classList.toggle('mxs-nopanel', !layout.panel); try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* blocked */ } };
+  const designFile = h('input', { type: 'file', accept: '.json,application/json', hidden: true }) as HTMLInputElement;
+  type MItem = { label?: string; kbd?: string; act?: () => void; off?: boolean; on?: boolean; sub?: MItem[]; sep?: true };
+  const newPiece = (id: Family) => { S.design = defaultDesign(id); S.zones = []; S.rules = []; S.rail = 'studio'; S.step = 'design'; changed(true); renderAll(); };
+  const saveFile = async (name: string, data: Uint8Array) => { try { if (opts.save) await opts.save(name, data); else if (canDownload) download(name, new Blob([data as BlobPart])); else { toast('Downloads are blocked here'); return; } toast(`Saved ${name}`); } catch (e) { toast((e as { code?: string })?.code === 'declined' ? 'Not saved' : 'Saving is not available here'); } };
+  const menuDefs = (): [string, MItem[]][] => {
+    const pct = Math.round(uiScale * 100);
+    return [
+      ['File', [
+        { label: 'New', sub: FAMILIES.map((f) => ({ label: f.name, act: () => newPiece(f.id as Family) })) },
+        { label: 'Open from library…', act: () => { S.rail = 'library'; renderAll(); } },
+        { label: 'Open design file…', act: () => designFile.click() },
+        { sep: true },
+        { label: 'Save to library', kbd: 'Ctrl+S', act: () => saveB.click() },
+        { label: 'Save design file', act: () => void saveFile(`${fileBase()}.json`, new TextEncoder().encode(JSON.stringify({ app: 'motionex-modeller', version: 1, design: S.design, color: S.color }))) },
+        { sep: true },
+        { label: 'Export…', kbd: 'Ctrl+E', act: () => topExport.click() },
+        { label: 'Export as', sub: FORMATS.map((f) => ({ label: `${f.label}${f.kind === 'cad' ? '  ·  CAD' : ''}`, on: S.fmt === f.id, act: () => { S.fmt = f.id; persist(); S.rail = 'studio'; renderAll(); exportB.click(); } })) },
+      ]],
+      ['Edit', [
+        { label: 'Undo', kbd: 'Ctrl+Z', off: !past.length, act: undo },
+        { label: 'Redo', kbd: 'Ctrl+Shift+Z', off: !future.length, act: redo },
+        { sep: true },
+        { label: 'Surprise me', act: () => surpriseB.click() },
+        { label: 'Reset piece to defaults', act: () => { const name = S.design.name; S.design = defaultDesign(S.design.family); S.design.name = name; changed(true); renderAll(); } },
+      ]],
+      ['View', [
+        { label: 'Fit view', kbd: 'Ctrl+0', act: () => view.fit() },
+        { label: 'Dark mode', on: root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches), act: () => themeB.click() },
+        { sep: true },
+        { label: 'Shapes panel', on: layout.strip, act: () => { layout.strip = !layout.strip; applyLayout(); } },
+        { label: 'Properties panel', on: layout.panel, act: () => { layout.panel = !layout.panel; applyLayout(); } },
+        { sep: true },
+        { label: 'Interface size', sub: [...[75, 90, 100, 115, 125, 150, 200].map((v) => ({ label: `${v}%`, on: pct === v, act: () => setScalePct(v) })), { sep: true as const }, { label: 'Custom…', act: () => { settingsPop.hidden = false; renderSettings(); } }] },
+      ]],
+      ['Help', [
+        { label: 'Help and guides', act: () => { helpFocus = ''; S.rail = 'help'; renderAll(); } },
+        { label: 'Keyboard shortcuts', act: () => { helpFocus = 'Keyboard shortcuts'; S.rail = 'help'; renderAll(); } },
+      ]],
+    ];
+  };
+  const menuBar = () => {
+    const nav = h('nav', { class: 'mxs-menus', role: 'menubar', 'aria-label': 'Menu' });
+    const wraps: HTMLElement[] = []; let openAt = -1;
+    const close = () => { openAt = -1; wraps.forEach((w) => { w.classList.remove('open'); w.querySelector(':scope > .mxs-menu')?.remove(); w.firstElementChild?.setAttribute('aria-expanded', 'false'); }); };
+    const draw = (items: MItem[], sub = false): HTMLElement => {
+      const m = h('div', { class: `mxs-menu${sub ? ' mxs-msub' : ''}`, role: 'menu' });
+      for (const it of items) {
+        if (it.sep) { m.append(h('div', { class: 'mxs-msep', role: 'separator' })); continue; }
+        const b = h('button', { class: `mxs-mi${it.sub ? ' has-sub' : ''}`, role: it.on !== undefined ? 'menuitemradio' : 'menuitem', 'aria-checked': it.on === undefined ? false : String(!!it.on), disabled: !!it.off }, h('span', { class: 'mxs-mk' }, it.on ? '✓' : ''), h('span', {}, it.label ?? ''), it.kbd ? h('span', { class: 'mxs-kbd' }, it.kbd) : null);
+        if (it.sub) { const w = h('div', { class: 'mxs-mwrap2' }, b, draw(it.sub, true)); b.onclick = (e) => { e.stopPropagation(); w.classList.toggle('sub-open'); }; m.append(w); }
+        else b.onclick = () => { close(); it.act?.(); };
+        m.append(...(it.sub ? [] : [b]));
+      }
+      return m;
+    };
+    const open = (i: number, focusFirst = false) => { close(); openAt = i; const w = wraps[i]; w.classList.add('open'); w.firstElementChild?.setAttribute('aria-expanded', 'true'); const m = draw(menuDefs()[i][1]); w.append(m); if (focusFirst) m.querySelector<HTMLElement>('.mxs-mi:not(:disabled)')?.focus(); };
+    menuDefs().forEach(([name], i) => {
+      const b = h('button', { class: 'mxs-mb', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, name);
+      b.onclick = () => (openAt === i ? close() : open(i));
+      b.onpointerenter = () => { if (openAt >= 0 && openAt !== i) open(i); };
+      b.onkeydown = (e) => { if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(i, true); } };
+      const w = h('span', { class: 'mxs-mwrap' }, b); wraps.push(w); nav.append(w);
+    });
+    nav.onkeydown = (e) => {
+      const cur = document.activeElement as HTMLElement | null, items = [...(wraps[openAt]?.querySelectorAll<HTMLElement>(':scope > .mxs-menu > .mxs-mi:not(:disabled), :scope > .mxs-menu > .mxs-mwrap2 > .mxs-mi') ?? [])];
+      if (e.key === 'Escape') { const had = openAt; close(); (wraps[Math.max(had, 0)]?.firstElementChild as HTMLElement | undefined)?.focus(); }
+      else if (openAt >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); const i = items.indexOf(cur as HTMLElement); items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); }
+      else if (openAt >= 0 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); const j = (openAt + (e.key === 'ArrowRight' ? 1 : -1) + wraps.length) % wraps.length; open(j, true); }
+    };
+    document.addEventListener('mousedown', (e) => { if (openAt >= 0 && !nav.contains(e.target as Node)) close(); });
+    return nav;
+  };
+  let helpFocus = '';
+  const top = M
+    ? h('header', { class: 'mxs-top' },
+      h('div', { class: 'mxs-tleft' }, h('div', { class: 'mxs-brand' }, h('span', { class: 'mxs-logo' }, 'M'), h('b', {}, 'Motionex'), h('small', {}, 'Modeller')), menuBar(), h('span', { class: 'mxs-popwrap mxs-setwrap' }, settingsPop)),
+      h('div', { class: 'mxs-tgroup mxs-tmid' }, undoB, redoB, nameIn, saveB),
+      h('div', { class: 'mxs-tgroup mxs-right' }, backB, surpriseB, themeB, topExport))
+    : h('header', { class: 'mxs-top' },
+      h('div', { class: 'mxs-brand' }, h('b', {}, 'Motionex'), h('small', {}, 'Studio'), h('span', { class: 'mxs-popwrap' }, settingsB, settingsPop)),
+      h('div', { class: 'mxs-tgroup' }, undoB, redoB, nameIn, saveB),
+      steps,
+      h('div', { class: 'mxs-tgroup mxs-right' }, surpriseB, printerBox, sliceTopB, themeB));
 
   // ───────── rail + strip + centre + right
   const rail = h('nav', { class: 'mxs-rail' });
@@ -197,8 +300,25 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const glHost = h('div', { class: 'mxs-glhost' });
   const right = h('aside', { class: 'mxs-panel' });
   const page = h('section', { class: 'mxs-page' });
-  const body = h('div', { class: 'mxs-body' }, rail, strip, stage, right, page);
-  root.append(top, body);
+  const body = h('div', { class: 'mxs-body' }, ...(M ? [] : [rail]), strip, stage, right, page);
+  const statusBar = h('footer', { class: 'mxs-status' }, statusTip, statusModel);
+  root.append(top, body, ...(M ? [statusBar, designFile] : []));
+  if (M) {
+    applyLayout();
+    root.addEventListener('pointerover', (e) => setTip(tipOf(e.target as Element)));
+    root.addEventListener('pointerleave', () => setTip(''));
+    root.addEventListener('focusin', (e) => setTip(tipOf(e.target as Element)));
+    root.addEventListener('focusout', () => setTip(''));
+    new MutationObserver(() => { tipify(right); tipify(strip); tipify(page); }).observe(root, { childList: true, subtree: true });
+    designFile.onchange = async () => {
+      const f = designFile.files?.[0]; designFile.value = ''; if (!f) return;
+      try {
+        const j = JSON.parse(await f.text()); const d = (j?.design ?? j) as Design;
+        if (!d || typeof d !== 'object' || !d.family || !FAMILIES.some((x) => x.id === d.family)) throw new Error('not a Modeller design');
+        S.design = d; if (typeof j.color === 'string') S.color = j.color; S.zones = []; S.rules = []; sanitizeDesign(S.design); adoptFitting(S.design); S.rail = 'studio'; changed(true); renderAll(); toast(`Opened ${f.name}`);
+      } catch (e) { toast(`Could not open ${f.name}: ${(e as Error).message}`); }
+    };
+  }
 
   const view = new StudioView(glHost);
   view.meshWorker = opts.meshWorker ?? null;
@@ -253,7 +373,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const staleTag = h('div', { class: 'mxs-stale' });
   const fitB = h('button', { class: 'mxs-ib mxs-fit', title: 'Fit view', 'aria-label': 'Fit view' }, icon('fit')); fitB.onclick = () => view.fit();
   const gate = h('div', { class: 'mxs-gate' });
-  stage.append(glHost, h('div', { class: 'mxs-crumb' }), cadNote, loader, fitB, staleTag, estCard, h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
+  if (M) statusBar.append(cadNote);
+  stage.append(glHost, h('div', { class: 'mxs-crumb' }), ...(M ? [] : [cadNote]), loader, fitB, staleTag, ...(M ? [] : [estCard]), h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
 
   // ───────── printers
   const printerList = () => {
@@ -417,7 +538,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     (S.design as Design & { _id?: string })._id = id;
     const entry: Saved = { id, name: S.design.name, design: structuredClone(S.design), zones: structuredClone(S.zones), rules: structuredClone(S.rules), at: Date.now() };
     await libSet([entry, ...lib.filter((x) => x.id !== id)].slice(0, opts.storage ? 500 : 60));
-    flash(saveB, 'Saved');
+    flash(saveB, 'Saved'); if (M) toast(`Saved “${S.design.name}” to the library`);
   };
   surpriseB.onclick = () => { const name = S.design.name, paint = S.design.paint; S.design = surprise(S.design.family); S.design.name = name; if (paint) S.design.paint = paint; changed(true); renderAll(); };
   themeB.onclick = () => { const dark = !(root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)); S.theme = dark ? 'dark' : 'light'; root.dataset.theme = S.theme; persist(); view.setTheme(dark); };
@@ -433,8 +554,11 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const fileBase = () => slug(S.design.name) + (isStandPart(S.design) ? '-stand' : '');
   nameIn.oninput = () => { S.design.name = nameIn.value || 'Untitled piece'; persist(); };
   const onKey = (e: KeyboardEvent) => {
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (M && mod && (k === 's' || k === 'e' || k === '0')) { e.preventDefault(); if (k === 's') saveB.click(); else if (k === 'e') topExport.click(); else view.fit(); return; }
     const tag = (e.target as HTMLElement).tagName; if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    else if (M && mod && k === 'y') { e.preventDefault(); redo(); }
   };
   window.addEventListener('keydown', onKey);
 
@@ -595,7 +719,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const gal = h('div', { class: 'mxs-chips mxs-chips-4' });
     for (const sh of COASTER_SHAPES) {
       const cv = h('canvas', { width: '44', height: '44' }) as HTMLCanvasElement;
-      { const g = cv.getContext('2d')!; g.beginPath(); for (let i = 0; i <= 180; i++) { const th = (i / 180) * Math.PI * 2, r = 19 * sectionMul(sh, th); const x = 22 + r * Math.cos(th), y = 22 - r * Math.sin(th); if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.closePath(); g.fillStyle = 'rgba(239,108,42,0.18)'; g.fill(); g.strokeStyle = '#ef6c2a'; g.lineWidth = 1.5; g.stroke(); }
+      { const g = cv.getContext('2d')!; g.beginPath(); for (let i = 0; i <= 180; i++) { const th = (i / 180) * Math.PI * 2, r = 19 * sectionMul(sh, th); const x = 22 + r * Math.cos(th), y = 22 - r * Math.sin(th); if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.closePath(); g.fillStyle = PAL.f2; g.fill(); g.strokeStyle = PAL.c; g.lineWidth = 1.5; g.stroke(); }
       const b = h('button', { class: `mxs-chip${c.shape === sh.id ? ' on' : ''}` }, cv, h('span', {}, sh.name));
       b.onclick = () => { Object.assign(c, { shape: sh.id, section: sh.section, sides: sh.sides, depth: sh.depth }); dChange(); renderPanel(); };
       gal.append(b);
@@ -752,7 +876,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       }
       // import
       const fileIn = h('input', { type: 'file', accept: M ? '.svg,.dxf' : '.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.dxf,image/*', hidden: true }) as HTMLInputElement;
-      const status = h('p', { class: 'mxs-hint' });
+      const status = h('p', { class: 'mxs-hint mxs-live' });
       const useMap = (m: HeightMap, vec?: { loops: import('../cad/curves').Loop[]; notes?: string[] }) => { D().relief = { ...D().relief, kind: 'image', map: m, vec, count: D().relief.kind === 'image' ? D().relief.count : 6, depth: D().relief.kind === 'image' ? D().relief.depth : 1.5, mapMode: D().relief.mapMode ?? 'tile' }; dChange(); renderPanel(); };
       fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { const vec = await fileToVector(f); useMap(await fileToMap(f, importOpts), vec ?? undefined); if (vec?.notes?.length) status.textContent = vec.notes.join('. '); else if (vec) status.textContent = `${f.name}: exact outline kept (${vec.loops.length} closed shape${vec.loops.length > 1 ? 's' : ''}).`; else if (/\.(svg|dxf)$/i.test(f.name)) status.textContent = `${f.name}: no closed shapes found: the CAD model needs closed outlines.`; else status.textContent = `${f.name} is a bitmap: it shapes the preview, but an exact CAD model needs an SVG or DXF drawing.`; } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
       const up = h('button', { class: 'mxs-btn mxs-wide' }, icon('export'), 'Upload image, SVG or DXF…'); up.onclick = () => fileIn.click();
@@ -1409,10 +1533,12 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     } else if (S.rail === 'help') {
       const qa: [string, string][] = M ? [
         ['What is the Modeller?', 'The product generator of Motionex without the printing side. Pick a family (vase, pendant, table shade, bowl, coasters), shape it, give it a relief, and download the model. It makes 3D models only: no toolpaths, motions or G-code.'],
-        ['Which formats?', '3MF (millimetres, one object per part), STL binary or text, OBJ, PLY and AMF. Every file is built at full quality when you press Download.'],
+        ['Which formats?', 'STEP for CAD (exact surfaces), and 3MF, STL binary or text, OBJ, PLY and AMF for meshes. Every file is built at full quality when you press Download or choose File, Export as.'],
         ['Coasters', 'Make a case and N plates. In 3MF, OBJ and AMF each plate and the case are separate objects; in STL and PLY they are one mesh. You can also export one plate or only the case.'],
         ['Lamps', 'Pendants and table shades get a holder seat sized for real lamp holders and bulbs. A table shade also has a stand: switch Part to Stand under Lamp fitting and export it as its own file.'],
-        ['Mouse', 'Left drag orbits, right drag pans, wheel zooms. Ctrl+Z / Ctrl+Shift+Z undo and redo. Your work and library are kept in this browser.'],
+        ['Mouse', 'Left drag orbits, right drag pans, wheel zooms. Your work and library are kept in this browser.'],
+        ['Keyboard shortcuts', 'Ctrl+S saves to the library. Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. Ctrl+E goes to the export options. Ctrl+0 fits the view.'],
+        ['Menus', 'File: new piece, library, design files and every export format. Edit: undo, redo, surprise me, reset. View: fit, dark mode, hide the side panels, interface size. Move the pointer over anything to read what it does in the bar at the bottom.'],
       ] : [
         ['How does Motionex work?', 'Pick your printer, shape a piece in Design, add motions to bands of layers in Motion, then press Slice. The G-code is written only when you slice.'],
         ['What is a motion zone?', 'A band of layers (from / to height) with one motion from the library, its size, spacing, phase and how layers stack. Zones let a piece change motion as it grows.'],
@@ -1421,7 +1547,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         ['Mouse', 'Left drag orbits, right drag pans, wheel zooms. Ctrl+Z / Ctrl+Shift+Z undo and redo.'],
         ['Sending to a printer', 'In the desktop app, connect a printer under Printers (Bambu LAN, Klipper, OctoPrint, USB), choose it at the top right, slice, then Send & print.'],
       ];
-      page.append(h('h2', {}, 'Help'), ...qa.map(([q, a]) => h('details', { class: 'mxs-qa' }, h('summary', {}, q), h('p', {}, a))));
+      page.append(h('h2', {}, 'Help'), ...qa.map(([q, a]) => h('details', { class: 'mxs-qa', ...(q === helpFocus ? { open: true } : {}) }, h('summary', {}, q), h('p', {}, a))));
     }
   }
 
@@ -1429,11 +1555,11 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   let estOpen = false;
   function renderEstimate() {
     if (M) {
-      estCard.innerHTML = ''; estCard.classList.add('open'); estOpen = true;
+      statusModel.innerHTML = '';
       const d = S.design, e = estimate(d, S.slice.lineWidth, S.slice.layerHeight, S.slice.speed), sz = partSize(d);
       const w = isStandPart(d) ? [] : fittingWarnings(d);
       const dims = d.family === 'coaster' && d.coaster ? `${d.coaster.diameter} × ${d.coaster.diameter} × ${d.coaster.thickness} mm plate` : `${sz.diameter.toFixed(0)} Ø × ${sz.height.toFixed(0)} mm`;
-      addKids(estCard, h('div', { class: 'mxs-est-h' }, 'Model'), h('div', { class: 'mxs-metrics' }, ...([['Size', dims], ['Material', `≈ ${e.grams.toFixed(0)} g`]] as [string, string][]).map(([k, v]) => h('span', {}, h('small', {}, k), h('b', {}, v)))), ...w.map((t) => h('div', { class: 'mxs-est-w' }, t)));
+      addKids(statusModel, ...([['Size', dims], ['Material', `≈ ${e.grams.toFixed(0)} g`]] as [string, string][]).map(([k, v]) => h('span', { class: 'mxs-st-pill' }, h('small', {}, k), h('b', {}, v))), ...w.map((t) => h('span', { class: 'mxs-st-w' }, t)));
       return;
     }
     const e = estimate(S.design, S.slice.lineWidth, S.slice.layerHeight, S.slice.speed);
@@ -1460,7 +1586,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const tog = (label: string, on: boolean, fn: () => void, disabled = false) => { const b = h('button', { class: `mxs-vt${on ? ' on' : ''}`, disabled, title: `${on ? 'Hide' : 'Show'} ${label.toLowerCase()}`, 'aria-label': label }, icon(label === 'Model' ? 'cube' : 'line', 15)); b.onclick = fn; return b; };
     viewBar.append(
       tog('Model', showModel, () => { showModel = !showModel; if (!showModel && !showToolpath) showToolpath = !!curPath(); view.setVisibility(showModel, showToolpath); renderViewBar(); renderTools(); }),
-      tog(S.step === 'motion' ? 'Lines' : 'Toolpath', showToolpath, () => { showToolpath = !showToolpath; if (!showModel && !showToolpath) showModel = true; view.setVisibility(showModel, showToolpath); renderViewBar(); renderLayerBar(); renderTools(); }, !curPath()));
+      ...(M ? [] : [tog(S.step === 'motion' ? 'Lines' : 'Toolpath', showToolpath, () => { showToolpath = !showToolpath; if (!showModel && !showToolpath) showModel = true; view.setVisibility(showModel, showToolpath); renderViewBar(); renderLayerBar(); renderTools(); }, !curPath())]));
     if (S.step === 'slice' && result && showToolpath) {
       const st = h('div', { class: 'mxs-seg mxs-vseg' });
       for (const [v, ic, tip] of [['lines', 'line', 'Lines (fastest)'], ['ribbons', 'beads', 'Beads: real width and height'], ['tubes', 'tubes', 'Tubes: round beads, close-up']] as [PathStyle, string, string][]) { const b = h('button', { class: S.pathStyle === v ? 'on' : '', title: tip, 'aria-label': tip }, icon(ic, 15)); b.onclick = () => { S.pathStyle = v; persist(); view.setStyle(v); renderViewBar(); }; st.append(b); }
@@ -1511,7 +1637,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     updateTop(); renderRail(); renderStrip(); renderPrinterSel(); renderGate();
     const onStudio = S.rail === 'studio';
     stage.hidden = !onStudio; right.hidden = !onStudio; strip.hidden = !onStudio; page.hidden = onStudio;
-    body.classList.toggle('mxs-paged', !onStudio);
+    body.classList.toggle('mxs-paged', !onStudio); backB.hidden = onStudio;
     if (onStudio) syncPath();
     renderTools(); paintRules();
     if (onStudio) { renderPanel(); renderEstimate(); renderViewBar(); (stage.querySelector('.mxs-crumb') as HTMLElement).textContent = `${M ? 'Modeller' : 'Motionex'} · ${S.step === 'design' ? 'Design' : S.step === 'motion' ? 'Motion' : 'Slice'} · ${FAMILIES.find((f) => f.id === S.design.family)?.name}${isStandPart(S.design) ? ' · Stand' : ''}`; }
@@ -1597,7 +1723,7 @@ async function copy(b: HTMLButtonElement, text: string) { try { await navigator.
 function drawThumb(c: HTMLCanvasElement, b: MotionBrush) {
   const g = c.getContext('2d'); if (!g) return;
   const pts = motionSamples(b, 120);
-  g.strokeStyle = '#ef6c2a'; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+  g.strokeStyle = PAL.c; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
   pts.forEach(([u, v], i) => { const x = 4 + (u / 2) * (c.width - 8), y = c.height / 2 - v * (c.height / 2 - 5); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
   g.stroke();
 }
@@ -1608,7 +1734,7 @@ function drawOutline(c: HTMLCanvasElement, pts: ProfilePoint[]) {
   g.clearRect(0, 0, W, H); g.beginPath();
   for (let i = 0; i <= 40; i++) { const t = i / 40, r = profileR(d, t); const x = W / 2 + r * s, y = H - m - t * (H - 2 * m); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
   for (let i = 40; i >= 0; i--) { const t = i / 40, r = profileR(d, t); g.lineTo(W / 2 - r * s, H - m - t * (H - 2 * m)); }
-  g.closePath(); g.fillStyle = 'rgba(239,108,42,0.14)'; g.fill(); g.strokeStyle = '#ef6c2a'; g.lineWidth = 1.5; g.stroke();
+  g.closePath(); g.fillStyle = PAL.f; g.fill(); g.strokeStyle = PAL.c; g.lineWidth = 1.5; g.stroke();
 }
 function sectionIcon(id: string) {
   const d = { ...defaultDesign('vase'), section: id, sides: id === 'fluted' ? 16 : 6, depth: 0.25 } as Design;
