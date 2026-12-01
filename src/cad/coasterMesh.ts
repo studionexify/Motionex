@@ -6,12 +6,13 @@ import { caseHeight } from '../workbench/coaster';
 import type { ExportScope } from '../workbench/meshbuild';
 import { buildCase, buildPlate, type PlateReport } from './coasterCad';
 import type { Kernel } from './kernel';
+import { progress } from './progress';
 
 type Shape = ReturnType<Kernel['makeBaseBox']>;
 export interface CadPart { name: string; shape: Shape; dx: number; dy: number }
 export interface CadSet { parts: CadPart[]; reports: Record<string, unknown>; supported: boolean; reason?: string }
 export type TessQuality = 'view' | 'export';
-const TOL: Record<TessQuality, [number, number]> = { view: [0.02, 0.12], export: [0.004, 0.05] };
+const TOL: Record<TessQuality, [number, number]> = { view: [0.02, 0.12], export: [0.008, 0.08] };
 
 const cache = new Map<string, CadSet>();
 const keyOf = (d: Design) => JSON.stringify({ c: d.coaster, r: { ...d.relief, map: d.relief.map ? d.relief.map.data.length : 0 } });
@@ -42,6 +43,7 @@ const tessCache = new WeakMap<object, Map<string, Tess>>();
 export function tessellate(shape: Shape, q: TessQuality): Tess {
   let m = tessCache.get(shape); if (!m) { m = new Map(); tessCache.set(shape, m); }
   const hit = m.get(q); if (hit) return hit;
+  progress('Meshing the model', 0);
   const [tolerance, angularTolerance] = TOL[q];
   const me = (shape as any).mesh({ tolerance, angularTolerance }), ed = (shape as any).meshEdges({ tolerance, angularTolerance });   // eslint-disable-line @typescript-eslint/no-explicit-any
   const groups = me.faceGroups as { start: number; count: number }[], faceStart = new Uint32Array(groups.length + 1), faceZ = new Float32Array(groups.length);

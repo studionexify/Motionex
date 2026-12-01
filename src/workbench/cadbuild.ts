@@ -12,6 +12,7 @@ import type { CadEdge, CadFace, CadSolid, CadUse, CadVertex, Pt3 } from '../io/s
 import { makeInner, surfaceParts, twistAt, type Design } from './design';
 import { isStandPart, seatOf } from './fitting';
 import { exportSolids, finestFeature, type ExportScope } from './meshbuild';
+import { progress } from '../cad/progress';
 
 const TAU = Math.PI * 2;
 type PointFn = (z: number, a: number) => Pt3;
@@ -69,6 +70,7 @@ function fitWall(P: PointFn, zb: number[], ap: ASpec, R: number, o: FitOpts): Wa
   const used: [number, number][][] = Array.from({ length: Kz }, () => new Array(Kp).fill([0, 0]));
   let dev = 0;
   for (let it = 0; ; it++) {
+    progress('Fitting surfaces', Math.min(0.95, it / (o.iters + 1)));
     for (let i = 0; i < Kz; i++) for (let j = 0; j < Kp; j++) {
       if (S[i][j] && used[i][j][0] === nz[i] && used[i][j][1] === na[j]) continue;
       const zs = linspace(zb[i], zb[i + 1], nz[i]), p = ap.patches[j], nu = na[j], pts = new Float64Array(nu * nz[i] * 3);

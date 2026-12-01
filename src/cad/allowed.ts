@@ -1,0 +1,26 @@
+// What the Modeller offers: only designs that build as valid, light CAD (see the surveys in tests/cad). Anything else is removed from the pickers.
+import type { Design } from '../workbench/design';
+/** Measured on a vase (tests/cad/vsurvey.test.ts): only these fit within 0.01 mm and stay light (plain 0.5 MB, outside ribs 4.6 MB of STEP). Every other relief is 10-80 MB or off by up to 0.3 mm. */
+export const VASE_RELIEFS: string[] = ['smooth', 'ribbed'];
+export const COASTER_PATTERNS: Set<string> | null = null;   // filled in from the survey
+/** A reason when this design's relief is not offered in CAD, else null. */
+export function relieflistAllowed(d: Design): string | null {
+  if (d.family === 'coaster') return null;
+  if (!VASE_RELIEFS.includes(d.relief.kind)) return `${d.relief.kind} relief is not available as exact CAD on this part`;
+  if (d.relief.kind !== 'smooth' && (d.relief.side ?? 'outside') !== 'outside') return 'ribs on the inside are not available as light exact CAD';
+  return null;
+}
+
+/** Is this relief offered for this family? Coasters: the patterns that passed the survey; the vase family: plain and outside ribs. */
+export function offers(family: string, id: string): boolean {
+  if (id === 'image') return true;   // an imported SVG, DXF or text (kept as exact outlines)
+  if (family === 'coaster') return COASTER_PATTERNS ? COASTER_PATTERNS.has(id) : true;
+  return VASE_RELIEFS.includes(id);
+}
+/** Put a design back inside what the CAD model can do (an old saved design may use a relief that was removed). */
+export function sanitizeDesign(d: Design): void {
+  if (!offers(d.family, d.relief.kind)) d.relief = { ...d.relief, kind: 'smooth', depth: 0, count: 0 };
+  if (d.family !== 'coaster' && d.relief.kind !== 'smooth') d.relief.side = 'outside';
+  if (d.relief.kind === 'image' && !d.relief.vec) d.relief = { ...d.relief, kind: 'smooth', depth: 0, count: 0 };   // a bitmap has no exact outline
+  if (d.relief.kind === 'image') d.relief.invert = false;
+}

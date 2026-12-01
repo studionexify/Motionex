@@ -11,6 +11,7 @@ import { BALLAST_DEPTH, standType } from '../workbench/stand';
 import { fittingOf, holeDia, isStandPart, minInner, seatLand, STAND_SPIGOT } from '../workbench/fitting';
 import { loopWire, type Loop, type P2 } from './curves';
 import type { Kernel } from './kernel';
+import { progress } from './progress';
 
 type Shape = ReturnType<Kernel['makeBaseBox']>;
 const TAU = Math.PI * 2, rad = (d: number) => (d * Math.PI) / 180, lerp = (a: number, b: number, t: number) => a + (b - a) * t, clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -144,7 +145,8 @@ export function buildStandCad(K: Kernel, d: Design): { solid: Shape; report: Sta
   // assemble: fuse everything into one solid, then cut the voids
   let body: Shape = parts[0];
   const rest = parts.slice(1);
-  for (const part of rest) body = body.fuse(part as never) as Shape;   // one at a time: parts overlap each other, which a compound argument may not
+  let doneParts = 0;
+  for (const part of rest) { progress('Assembling the stand', doneParts++ / Math.max(1, rest.length)); body = body.fuse(part as never) as Shape; }   // one at a time: parts overlap each other, which a compound argument may not
   if (voids.length) body = body.cut(K.makeCompound(voids) as never) as Shape;
   const sol = (body as any).solids as Shape[] | undefined;   // eslint-disable-line @typescript-eslint/no-explicit-any
   return { solid: sol && sol.length === 1 ? sol[0] : body, report: { ms: performance.now() - t0, parts: parts.length, warnings } };

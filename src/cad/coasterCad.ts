@@ -13,6 +13,7 @@ import { offsetLoopOf, outlineLoop } from './outline';
 import { offsetLoop } from './offset';
 import { loopPoints, polyArea, traceRegion } from './trace';
 import { heightSolid, type HeightGrid } from './heightSurface';
+import { progress } from './progress';
 
 type Shape = ReturnType<Kernel['makeBaseBox']>;
 export interface PlateReport { levels: number; loops: number; supported: boolean; reason?: string; ms: number; notes?: string[]; laps?: Record<string, number> }
@@ -62,6 +63,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   let body: Shape = K.basicFaceExtrusion(K.makeFace(loopWire(K, outline, 0)), new K.Vector([0, 0, T])) as Shape;
   const report: PlateReport = { levels: 0, loops: 0, supported: true, ms: 0, laps: {} };
   let lastT = performance.now(); const lap = (k: string) => { const n = performance.now(); report.laps![k] = Math.round(n - lastT); lastT = n; (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`LAP ${k} ${report.laps![k]}`); };
+  progress('Preparing', 0);
   const reliefOn = rl.kind !== 'smooth' && rl.depth !== 0;
   if (!reliefOn) { report.ms = performance.now() - t0; return { solid: body, report }; }
   const cell = c.diameter / Math.max(1, Math.round(rl.count)), pat = planarPattern(rl, cell), g = pat.geo, p = rl.kind === 'image' ? null : PATTERNS.find((x) => x.id === rl.kind);
@@ -161,13 +163,17 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   let hBefore = base;
   const sign = c.mode === 'deboss' ? -1 : 1;
   levelDefs.forEach((lv, li) => {
+    progress('Tracing pattern outlines', 0);
     const loops = lv.loops();
+    progress('Tracing pattern outlines', 1);
     lap('trace'); report.levels++; report.loops += loops.length;
     const step = Math.abs(lv.step - 1) < 0.04 ? 1 : lv.step, hAfter = hBefore + step;   // plateau heights come from histogram buckets: ≈1 means a full step
     const zFrom = T + sign * dep * hBefore, zTo = T + sign * dep * hAfter; hBefore = hAfter;
     void li;
-    const olPts = loopPoints(outline, 12);
-    for (const reg of regions(loops)) {
+    const olPts = loopPoints(outline, 12), allRegions = regions(loops);
+    let doneRegions = 0;
+    for (const reg of allRegions) {
+      progress('Shaping pockets', doneRegions++ / Math.max(1, allRegions.length));
       // regions that never touch the plate (partial shapes cut by the trace window) are not built
       const rp = loopPoints(mm(reg.outer), 4);
       if (!vec && !rp.some((q) => inside(q, olPts)) && !inside(olPts[0], rp) && !olPts.some((q) => inside(q, rp))) continue;
@@ -248,11 +254,13 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
     const parts: Shape[] = free.map((t) => t.solid);
     if (edge.length) {
       const clip = K.basicFaceExtrusion(K.makeFace(offsetOutline(K, c, -dep - 2, -c.border)), new K.Vector([0, 0, 2 * dep + T + 4])) as Shape;
-      for (const t of edge) { try { let x = clip.intersect(t.solid as never) as Shape; if (!isValidShape(K, x) && t.vertical) { (report.notes ??= []).push('a border pocket has straight walls'); x = clip.intersect(t.vertical() as never) as Shape; } if (K.measureVolume(x) > 1e-6 && isValidShape(K, x)) parts.push(x); } catch { /* the tool lies outside the relief area */ } }
+      let doneEdge = 0;
+      for (const t of edge) { progress('Trimming at the border', doneEdge++ / Math.max(1, edge.length)); try { let x = clip.intersect(t.solid as never) as Shape; if (!isValidShape(K, x) && t.vertical) { (report.notes ??= []).push('a border pocket has straight walls'); x = clip.intersect(t.vertical() as never) as Shape; } if (K.measureVolume(x) > 1e-6 && isValidShape(K, x)) parts.push(x); } catch { /* the tool lies outside the relief area */ } }
     }
     lap('trim');
     // The boolean is checked, because an edge that lands exactly on another edge can make a kernel boolean return nonsense:
     // the result must weigh between "nothing happened" and "every tool fully used". If not: tool by tool, then nudged by 1 µm.
+    progress('Cutting the plate', 0);
     const vPlain = K.measureVolume(body), vTools = parts.reduce((a, q) => a + Math.abs(K.measureVolume(q)), 0), emboss = c.mode === 'emboss';
     const plausible = (b: Shape) => { const v = K.measureVolume(b); (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`PLAUS v=${v.toFixed(1)} plain=${vPlain.toFixed(1)} tools=${vTools.toFixed(1)}`); return Number.isFinite(v) && isValidShape(K, b) && (emboss ? v >= vPlain - 1e-3 && v <= vPlain + vTools * 1.01 : v <= vPlain + 1e-3 && v >= vPlain - vTools * 1.01); };
     const apply = (shapes0: Shape[], one: boolean): Shape => { const shapes = shapes0.map((q) => (q as any).clone() as Shape); let b = (body as any).clone() as Shape; if (one) { for (const q of shapes) { try { b = emboss ? b.fuse(q as never) as Shape : b.cut(q as never) as Shape; (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`STEP tool ${K.measureVolume(q).toFixed(1)} faces ${(q as any).faces.length} -> body ${K.measureVolume(b).toFixed(1)}`); } catch (e) { (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`STEPFAIL tool ${K.measureVolume(q).toFixed(1)} faces ${(q as any).faces.length} ${String(e).slice(0, 30)}`); throw e; } } return b; } const all = K.makeCompound(shapes); return emboss ? b.fuse(all as never) as Shape : b.cut(all as never) as Shape; };
@@ -263,6 +271,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
     if (!result) return unsupported('the kernel could not combine this relief with the plate (degenerate contact)');
     body = result;
     lap('cut');
+    progress('Cutting the plate', 1);
   }
   report.ms = performance.now() - t0;
   return { solid: asSolid(K, body), report };
@@ -279,6 +288,7 @@ export function asSolid(K: Kernel, shape: Shape): Shape {
 
 /** The case: floor and wall as one solid (origin at the centre, z from 0), with the finger notch at the front (−y). */
 export function buildCase(K: Kernel, d: Design): { solid: Shape; report: { ms: number; notes: string[] } } {
+  progress('Building the case', 0);
   const t0 = performance.now(), c = d.coaster!, notes: string[] = [];
   const outline = outlineLoop(c), H = caseHeight(c), F = c.floor, outer = c.gap + c.wall;
   const ext = (w: any, z0: number, h: number) => K.basicFaceExtrusion(K.makeFace(w), new K.Vector([0, 0, h])) as Shape;   // eslint-disable-line @typescript-eslint/no-explicit-any

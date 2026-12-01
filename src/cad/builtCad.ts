@@ -109,3 +109,46 @@ export async function cadStandStepBytes(K: Kernel, d: Design): Promise<Uint8Arra
 }
 /** Parts the kernel builds exactly: coaster sets and table-shade stands. */
 export const cadFamily = (d: Design) => (d.family === 'coaster' && !!d.coaster) || isStandPart(d);
+
+// ── the vase family (vase, pendant, shade, bowl): the NURBS B-rep is read into the kernel, so the view, the mesh exports and the
+// STEP all come from one solid and the view draws its true edges
+import { writeStep } from '../io/step';
+import { cadSolids } from '../workbench/cadbuild';
+import { progress } from './progress';
+
+const revolvedCache = new Map<string, Shape[]>();
+/** The solids of a revolved part as kernel shapes (the B-rep written to STEP and read back, which also proves the file is valid). */
+async function revolvedShapes(K: Kernel, d: Design): Promise<Shape[]> {
+  const key = JSON.stringify({ ...d, name: '', paint: undefined });
+  const hit = revolvedCache.get(key); if (hit) return hit;
+  progress('Fitting surfaces', 0);
+  const solids = cadSolids(d);
+  progress('Building the solid', 0);
+  const bytes = writeStep(solids, 'part');
+  const shape = await (K as any).importSTEP(new Blob([bytes as BlobPart]));   // eslint-disable-line @typescript-eslint/no-explicit-any
+  const list = ((shape as any).solids as Shape[] | undefined)?.length ? ((shape as any).solids as Shape[]) : [shape as Shape];   // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (revolvedCache.size > 2) revolvedCache.delete(revolvedCache.keys().next().value!);
+  revolvedCache.set(key, list);
+  return list;
+}
+export async function cadRevolvedMesh(K: Kernel, d: Design, q: TessQuality): Promise<BuiltMesh & { edges: Float32Array; cad: unknown }> {
+  const shapes = await revolvedShapes(K, d);
+  progress('Meshing the model', 0);
+  const ts = shapes.map((s) => tessellate(s, q));
+  let n = 0, ne = 0; for (const t of ts) { n += t.idx.length; ne += t.edges.length; }
+  const position = new Float32Array(n * 3), normal = new Float32Array(n * 3), edges = new Float32Array(ne);
+  let o = 0, eo = 0;
+  for (const t of ts) { for (let i = 0; i < t.idx.length; i++) { const v = t.idx[i] * 3; position.set(t.pos.subarray(v, v + 3), o); normal.set(t.normal.subarray(v, v + 3), o); o += 3; } edges.set(t.edges, eo); eo += t.edges.length; }
+  return { position, normal, src: new Uint32Array(n), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: n / 3, ranges: [{ part: 'piece', from: 0, to: n / 3, ox: 0, oy: 0 }], edges, cad: {} };
+}
+export async function cadRevolvedExportSolids(K: Kernel, d: Design): Promise<ExportSolid[]> {
+  const shapes = await revolvedShapes(K, d);
+  progress('Meshing the model', 0);
+  return shapes.map((s, i) => {
+    const t = tessellate(s, 'export'), soup = new Float32Array(t.idx.length * 3);
+    for (let k = 0; k < t.idx.length; k++) { const v = t.idx[k] * 3; soup[k * 3] = t.pos[v]; soup[k * 3 + 1] = t.pos[v + 1]; soup[k * 3 + 2] = t.pos[v + 2]; }
+    const part = i === 0 ? 'piece' : 'seat';
+    return { name: i === 0 ? (d.name || 'piece') : `${d.name || 'piece'}-seat`, part, soup, slots: paintActive(d) ? triangleSlots(d, soup, [{ part: 'piece', from: 0, to: soup.length / 9, ox: 0, oy: 0 }]) : undefined };
+  });
+}
+export const isRevolved = (d: Design) => !((d.family === 'coaster' && !!d.coaster) || isStandPart(d));
