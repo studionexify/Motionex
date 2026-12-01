@@ -1,5 +1,7 @@
 // Turn a picture, SVG, DXF drawing or a line of text into a relief height map (dark = raised).
 import { bytesToMap, type HeightMap } from './reliefs';
+import { normaliseLoops, parseDxf as parseDxfExact, parseSvg } from '../cad/vectorImport';
+import type { Loop } from '../cad/curves';
 
 const MAX = 768;
 
@@ -105,4 +107,15 @@ export function textToMap(text: string, font: string, o: ImportOpts): HeightMap 
   g.fillStyle = '#000'; g.font = `${(size * W) / w}px ${font}`; g.textBaseline = 'middle'; g.textAlign = 'center';
   g.fillText(text, W / 2, H / 2);
   return canvasToMap(c, o.soften);
+}
+
+/** The exact outlines of an SVG or DXF drawing (closed shapes only), scaled to the unit tile; null for bitmaps or when nothing closed was found. */
+export async function fileToVector(file: File): Promise<{ loops: Loop[]; notes: string[] } | null> {
+  const name = file.name.toLowerCase();
+  const isDxf = name.endsWith('.dxf'), isSvg = name.endsWith('.svg') || file.type.includes('svg');
+  if (!isDxf && !isSvg) return null;
+  const raw = isDxf ? parseDxfExact(await file.text()) : parseSvg(await file.text());
+  if (!raw.loops.length) return null;
+  const v = normaliseLoops(raw, isSvg);
+  return { loops: v.loops, notes: v.notes };
 }

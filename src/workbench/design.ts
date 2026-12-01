@@ -11,6 +11,8 @@ export interface Relief {
   kind: ReliefKind; count: number; depth: number; start: number; end: number; transition: number;
   aspect?: number; slant?: number; invert?: boolean; sharp?: number; seed?: number; rowShift?: number;
   map?: HeightMap; mapMode?: 'tile' | 'band'; tilesUp?: number;
+  /** Imported SVG/DXF drawing as exact closed loops in the unit square of one tile (u right, v up): used for CAD instead of the bitmap. */
+  vec?: { loops: import('../cad/curves').Loop[]; notes?: string[] };
   /** Image as a sharp traced outline (default) or as grey shades (photos). */
   mapVector?: boolean;
   /** Which face carries the relief. Raised/carved is the sign of depth. */

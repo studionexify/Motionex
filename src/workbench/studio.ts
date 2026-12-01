@@ -7,7 +7,7 @@ import type { LayerEffect, LayerMode, MotionBrush, WaveShape } from '../plugins/
 import { effectPhase } from '../plugins/motionex/modifier';
 import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
 import { heightBytes, type HeightMap } from './reliefs';
-import { fileToMap, textToMap } from './relief-import';
+import { fileToMap, fileToVector, textToMap } from './relief-import';
 import { caseHeight, COASTER_SHAPES } from './coaster';
 import { DEFAULT_SLICE, nozzleLimits, unpackSegs, wallLines, motionSamples, newZone, PRINTERS, slice, type GenResult, type MotionZone, type SliceSettings } from './generator';
 import { StudioView, type ColorBy, type PathStyle } from './viewport';
@@ -711,8 +711,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       // import
       const fileIn = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.dxf,image/*', hidden: true }) as HTMLInputElement;
       const status = h('p', { class: 'mxs-hint' });
-      const useMap = (m: HeightMap) => { D().relief = { ...D().relief, kind: 'image', map: m, count: D().relief.kind === 'image' ? D().relief.count : 6, depth: D().relief.kind === 'image' ? D().relief.depth : 1.5, mapMode: D().relief.mapMode ?? 'tile' }; dChange(); renderPanel(); };
-      fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { useMap(await fileToMap(f, importOpts)); } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
+      const useMap = (m: HeightMap, vec?: { loops: import('../cad/curves').Loop[]; notes?: string[] }) => { D().relief = { ...D().relief, kind: 'image', map: m, vec, count: D().relief.kind === 'image' ? D().relief.count : 6, depth: D().relief.kind === 'image' ? D().relief.depth : 1.5, mapMode: D().relief.mapMode ?? 'tile' }; dChange(); renderPanel(); };
+      fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { const vec = await fileToVector(f); useMap(await fileToMap(f, importOpts), vec ?? undefined); if (vec?.notes?.length) status.textContent = vec.notes.join('. '); else if (vec) status.textContent = `${f.name}: exact outline kept (${vec.loops.length} closed shape${vec.loops.length > 1 ? 's' : ''}).`; else if (/\.(svg|dxf)$/i.test(f.name)) status.textContent = `${f.name}: no closed shapes found: the CAD model needs closed outlines.`; else status.textContent = `${f.name} is a bitmap: it shapes the preview, but an exact CAD model needs an SVG or DXF drawing.`; } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
       const up = h('button', { class: 'mxs-btn mxs-wide' }, icon('export'), 'Upload image, SVG or DXF…'); up.onclick = () => fileIn.click();
       const txt = h('input', { type: 'text', placeholder: 'Text or monogram', value: importText, 'aria-label': 'Relief text' }) as HTMLInputElement; txt.oninput = () => (importText = txt.value);
       const font = select<string>([['Georgia, serif', 'Serif'], ['system-ui, sans-serif', 'Sans'], ['"Courier New", monospace', 'Mono'], ['"Brush Script MT", cursive', 'Script'], ['Impact, sans-serif', 'Bold']], () => importFont, (v) => (importFont = v));

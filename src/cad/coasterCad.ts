@@ -60,22 +60,29 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   if (!reliefOn) { report.ms = performance.now() - t0; return { solid: body, report }; }
   const cell = c.diameter / Math.max(1, Math.round(rl.count)), pat = planarPattern(rl, cell), g = pat.geo, p = rl.kind === 'image' ? null : PATTERNS.find((x) => x.id === rl.kind);
   const unsupported = (reason: string) => { report.supported = false; report.reason = reason; report.ms = performance.now() - t0; return { solid: body, report }; };
-  if (!g || !g.sharp || g.hybrid || !p) return unsupported(!g ? 'smooth relief (fitted surface, later phase)' : 'hybrid or image relief');
-  const base = g.base < 0.06 ? 0 : g.base;   // base is a histogram-bucket centre: ~0 means flat
+  const vec = rl.kind === 'image' ? rl.vec : undefined;
+  if (vec && rl.invert) return unsupported('inverted imported drawing');
+  if (rl.kind === 'image' && !vec) return unsupported('a bitmap picture has no exact outline: import an SVG or DXF drawing');
+  if (!vec && (!g || !g.sharp || g.hybrid || !p)) return unsupported(!g ? 'smooth relief (fitted surface, later phase)' : 'hybrid shading (fitted surface, later phase)');
+  const base = vec || !g ? 0 : g.base < 0.06 ? 0 : g.base;   // base is a histogram-bucket centre: ~0 means flat
   if (base > 0 && c.mode === 'through') return unsupported('stepped pattern cut through');
   const through = c.mode === 'through', bev = pat.bev, dep = Math.min(rl.depth, through ? T : c.mode === 'deboss' ? T - 0.8 : 6);
-  const R = c.diameter / 2 * 1.04, win = R / cell + 0.7, seed = pat.seed, invert = !!rl.invert;
+  const R = c.diameter / 2 * 1.04, win = R / cell + 0.7, seed = pat.seed ?? 1, invert = !!rl.invert;
   const sh = rl.sharp ?? 1;
-  const field = (u: number, v: number) => { const raw = p.fn(u, v, seed), f = sh !== 1 ? Math.max(0, Math.min(1, raw)) ** sh : raw; return invert ? -f : f; };
+  const field = (u: number, v: number) => { const raw = p!.fn(u, v, seed), f = sh !== 1 ? Math.max(0, Math.min(1, raw)) ** sh : raw; return invert ? -f : f; };
   const res = Math.max(24, Math.min(80, Math.ceil(cell / 0.3)));
   const tools: { solid: Shape; pts: P2[] }[] = [];
   const mm = (lp: Loop) => scaleLoop(lp, cell);
+  // where the relief regions come from: the traced formula levels of a library pattern, or the tiles of an imported drawing (exact curves, no tracing)
+  const shift = (lp: Loop, dx: number, dy: number): Loop => ({ start: [lp.start[0] + dx, lp.start[1] + dy], segs: lp.segs.map((q) => q.k === 'L' ? { k: 'L', to: [q.to[0] + dx, q.to[1] + dy] } : q.k === 'A' ? { k: 'A', mid: [q.mid[0] + dx, q.mid[1] + dy], to: [q.to[0] + dx, q.to[1] + dy] } : q.k === 'B' ? { k: 'B', c1: [q.c1[0] + dx, q.c1[1] + dy], c2: [q.c2[0] + dx, q.c2[1] + dy], to: [q.to[0] + dx, q.to[1] + dy] } : { k: 'P', ctrl: q.ctrl.map((z) => [z[0] + dx, z[1] + dy] as P2), to: [q.to[0] + dx, q.to[1] + dy] }) });
+  const levelDefs: { step: number; loops: () => Loop[] }[] = vec
+    ? [{ step: 1, loops: () => { const n = Math.ceil(win), out: Loop[] = []; for (let i = -n; i < n; i++) for (let j = -n; j < n; j++) { if (Math.hypot((i + 0.5) * cell, (j + 0.5) * cell) > c.diameter / 2 * 1.04 + cell * 0.8) continue; for (const lp of vec.loops) out.push(shift(lp, i, j)); } return out; } }]
+    : g!.levels.map((lv) => ({ step: lv.step, loops: () => traceRegion(field, { u0: -win, u1: win, v0: -win, v1: win, res, iso: invert ? -(lv.iso ?? 0.5) : (lv.iso ?? 0.5), tol: 1e-4 / cell }) }));
   // stepped patterns: the whole relief area first sits at the base level, then every level rises (or sinks) from the one below
   let hBefore = base;
   const sign = c.mode === 'deboss' ? -1 : 1;
-  g.levels.forEach((lv, li) => {
-    const iso = invert ? -(lv.iso ?? 0.5) : (lv.iso ?? 0.5);
-    const loops = traceRegion(field, { u0: -win, u1: win, v0: -win, v1: win, res, iso, tol: 1e-4 / cell });
+  levelDefs.forEach((lv, li) => {
+    const loops = lv.loops();
     lap('trace'); report.levels++; report.loops += loops.length;
     const step = Math.abs(lv.step - 1) < 0.04 ? 1 : lv.step, hAfter = hBefore + step;   // plateau heights come from histogram buckets: ≈1 means a full step
     const zFrom = T + sign * dep * hBefore, zTo = T + sign * dep * hAfter; hBefore = hAfter;
