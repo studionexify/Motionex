@@ -201,7 +201,10 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   view.meshWorker = opts.meshWorker ?? null;
   view.cadWasm = opts.cadWasm ?? null;
   const cadNote = h('div', { class: 'mxs-cadnote', hidden: '' });
+  let cadSlow = 0;
   view.onCadStatus = (st, info) => {
+    clearTimeout(cadSlow);
+    if (st === 'building') cadSlow = window.setTimeout(() => { if (cadNote.classList.contains('building')) cadNote.textContent = 'Still building the exact CAD model… dense and shaded patterns can take a few minutes. The last model stays on screen meanwhile.'; }, 12000);
     cadNote.hidden = st === 'idle';
     cadNote.className = `mxs-cadnote ${st === 'unsupported' ? 'failed' : st}`;
     cadNote.textContent = st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'unsupported' ? `No exact CAD form for this pattern yet (${info ?? ''}). Showing the plain plate and case without relief; export uses the simplified solid.` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the plain plate and case without relief; STEP uses the simplified solid.` : '';
