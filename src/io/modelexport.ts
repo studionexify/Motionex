@@ -17,8 +17,8 @@ export type CadFormat = 'step';
 export type ModelFormat = MeshFormat | CadFormat;
 export const isCadFormat = (f: ModelFormat): f is CadFormat => f === 'step';
 export const FORMATS: { id: ModelFormat; label: string; ext: string; hint: string; kind: 'cad' | 'mesh' }[] = [
-  { id: 'step', label: 'STEP (AP214)', ext: 'step', kind: 'cad', hint: 'CAD solid with exact surfaces and edges, in millimetres. Opens in Fusion, SolidWorks, FreeCAD, Onshape, Rhino. Walls are NURBS surfaces fitted to the design.' },
-  { id: 'stl', label: 'STL (binary)', ext: 'stl', kind: 'mesh', hint: 'Works everywhere. One mesh, no units or names.' },
+  { id: 'step', label: 'STEP', ext: 'step', kind: 'cad', hint: 'CAD solid with exact surfaces and edges, in millimetres. Opens in Fusion, SolidWorks, FreeCAD, Onshape, Rhino. Walls are NURBS surfaces fitted to the design.' },
+  { id: 'stl', label: 'STL', ext: 'stl', kind: 'mesh', hint: 'Works everywhere. One mesh, no units or names.' },
   { id: '3mf', label: '3MF', ext: '3mf', kind: 'mesh', hint: 'Modern slicer format: millimetre units, each part of a set is its own object.' },
   { id: 'obj', label: 'OBJ', ext: 'obj', kind: 'mesh', hint: 'Plain text mesh, one named group per part. Opens in any 3D or CAD tool.' },
   { id: 'ply', label: 'PLY', ext: 'ply', kind: 'mesh', hint: 'Binary mesh for scanning and mesh tools.' },

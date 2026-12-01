@@ -44,7 +44,7 @@ async function check(d: Design, label: string) {
 }
 
 describe('modeller STEP (CAD)', () => {
-  for (const fam of ['vase', 'pendant', 'shade', 'bowl'] as Family[]) {
+  for (const fam of ['vase', 'bowl'] as Family[]) {
     it(`${fam}: NURBS B-rep reads back as closed solids matching the mesh`, async () => {
       const d = defaultDesign(fam);
       const c = await check(d, fam);
