@@ -152,6 +152,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   };
   const vec = rl.kind === 'image' ? rl.vec : undefined;
   if (vec && rl.invert) return unsupported('inverted imported drawing');
+  if (!vec && g && warped(rl)) return unsupported('a sharp-edged pattern cannot be turned or stretched in the exact CAD: use a smooth pattern, or reset the edits');
   if (vec && warped(rl)) return unsupported('an imported drawing cannot be turned, swirled or stretched');
   if (rl.kind === 'image' && !vec) return unsupported('a bitmap picture has no exact outline: import an SVG or DXF drawing');
   if (!vec && rl.kind !== 'image' && (!g || !g.sharp) && c.mode !== 'through') return smoothPlate();

@@ -5,7 +5,7 @@
 import { PRESETS } from '../plugins/motionex/presets';
 import type { LayerEffect, LayerMode, MotionBrush, WaveShape } from '../plugins/motionex/model';
 import { effectPhase } from '../plugins/motionex/modifier';
-import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
+import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, warpable, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
 import { heightBytes, type HeightMap } from './reliefs';
 import { fileToMap, fileToVector, textToMap, textToVector } from './relief-import';
 import { offers, sanitizeDesign } from '../cad/allowed';
@@ -858,7 +858,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       requestAnimationFrame(() => chips.querySelector('.mxs-rchip.on')?.scrollIntoView({ block: 'nearest' }));
       if (rl.kind !== 'smooth') {
         const custom = !RELIEFS.some((x) => x.id === rl.kind);
-        const warpOk = !(M && D().coaster && rl.kind === 'image');   // an imported drawing is cut as exact tiles, so it cannot be turned or stretched
+        const warpOk = !(M && D().coaster && !warpable(rl));   // imported drawings and sharp-edged patterns are cut as exact outlines: only smooth patterns can be turned, swirled or stretched
         right.append(group(`Edit · ${ALL_RELIEFS.find((x) => x.id === rl.kind)?.name ?? (rl.kind === 'image' ? 'Imported' : rl.kind)}`,
           D().coaster ? row('Relief', seg<'emboss' | 'deboss' | 'through'>([['emboss', 'Raised'], ['deboss', 'Carved'], ...(M && (() => { try { const g = D().relief.kind === 'image' ? null : patternGeo(D().relief.kind, 1, 'x'); return !!g && g.base > 0.06; } catch { return false; } })() ? [] : [['through', 'Cut through'] as ['through', string]])], () => D().coaster!.mode, (v) => { D().coaster!.mode = v; dChange(); renderPanel(); })) : null,
           D().coaster ? row('Plain border', num(() => D().coaster!.border, (v) => (D().coaster!.border = v), 0, 20, 0.5, 'mm', dChange)) : null,

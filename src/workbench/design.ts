@@ -480,6 +480,8 @@ export function warpUV(rl: Relief, u: number, v: number): [number, number] {
   if (asp !== 1 || sl || rs) { const vv = v / asp; return [u + vv * Math.tan((sl * Math.PI) / 180) + Math.floor(vv) * rs, vv]; }
   return [u, v];
 }
+/** Coaster patterns the exact CAD can turn, swirl and stretch: smooth ones (a fitted surface). Sharp-edged ones are traced to exact outlines, which the kernel cannot combine once they are turned. */
+export function warpable(rl: Relief): boolean { if (rl.kind === 'image') return false; try { return !planarPattern(rl, 10).geo; } catch { return false; } }
 export const warped = (rl: Relief) => !!((rl.swirl ?? 0) || (rl.rot ?? 0) || (rl.aspect ?? 1) !== 1 || (rl.slant ?? 0) || (rl.rowShift ?? 0));
 
 export function planarPattern(rl: Relief, cellMM: number) {

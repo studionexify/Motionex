@@ -1,5 +1,5 @@
 // What the Modeller offers: only designs that build as valid, light CAD (see the surveys in tests/cad). Anything else is removed from the pickers.
-import type { Design } from '../workbench/design';
+import { warped, warpable, type Design } from '../workbench/design';
 /** Measured on a vase and a bowl (tests/cad/vsurvey.test.ts): only these fit within 0.01 mm and stay light (STEP 3-11 MB). Every other relief is 20-80 MB or off by up to 0.3 mm. Rings on a bowl are 38 MB, so bowls do not offer them. */
 export const VASE_RELIEFS: string[] = ['smooth', 'ribbed', 'twist', 'wavy', 'vwaves', 'rings', 'interference'];
 export const COASTER_PATTERNS: Set<string> | null = new Set(["adire","argyle","basketweave","brick","bubbles","bumps","chainmail","chevron","circuit","coffers","concdia","concsq","crochet","crosshatch","denimtwill","diaglines","diagwaves","dialattice","diamond","dimples","doric","dotgrid","dotshex","eggcrate","fins","grooves","guilloche","hammered","herringbone","hexcells","hexdomes","hexring","honeycomb","houndstooth","huiwen","icecrack","interference","kagome","kente","khatam","kikko","kuba","mashrabiya","meander","navajo","ndebele","netcross","netdiamond","nethex","netround","netslots","netsquare","nettri","netwave","opus","pinecone","pixel","polka","pyramid","quilted","ribbed","rinceau","ringdots","ringhex","rings","saddles","samekomon","sand","sayagata","selbu","smocking","star8","studs","tartan","tatewaku","trigrid","truchetdiag","uroko","voronoi","vwaves","waffle","wanzi","wavy","woodgrain","xicalcoliuhqui","zellige","ziggurat","zulu"]);   // measured: each builds as a valid solid, changes the plate, in under about 80 s, STEP under 8 MB (tests/cad/survey.test.ts)
@@ -20,6 +20,7 @@ export function offers(family: string, id: string): boolean {
 }
 /** Put a design back inside what the CAD model can do (an old saved design may use a relief that was removed). */
 export function sanitizeDesign(d: Design): void {
+  if (d.family === 'coaster' && warped(d.relief) && !warpable(d.relief)) d.relief = { ...d.relief, rot: undefined, swirl: undefined, aspect: undefined, slant: undefined, rowShift: undefined };   // the exact CAD builds only smooth patterns once edited
   if (!offers(d.family, d.relief.kind)) d.relief = { ...d.relief, kind: 'smooth', depth: 0, count: 0 };
   if (d.family !== 'coaster' && d.relief.kind !== 'smooth') d.relief.side = 'outside';
   if (d.relief.kind === 'image' && !d.relief.vec) d.relief = { ...d.relief, kind: 'smooth', depth: 0, count: 0 };   // a bitmap has no exact outline
