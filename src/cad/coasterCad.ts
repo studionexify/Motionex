@@ -94,7 +94,7 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
    *  joined by vertical walls on that outline. */
   const hybridPlate = (): { solid: Shape; report: PlateReport } => {
     const iso = g!.levels[0].iso ?? 0.5, bev = pat.bev, R = c.diameter / 2 * 1.03, dep = Math.min(rl.depth, c.mode === 'deboss' ? T - 0.8 : 6), sign = c.mode === 'deboss' ? -1 : 1;
-    const spacing = Math.min(2.5, Math.max(0.8, cell / 10)), nPts = Math.ceil((2 * R) / spacing) + 1, step = (2 * R) / (nPts - 1), ol = loopPoints(outline, 24), ramp = Math.max(bev, spacing * 1.5);
+    const spacing = Math.min(3.5, Math.max(1.5, cell / 5)), nPts = Math.ceil((2 * R) / spacing) + 1, step = (2 * R) / (nPts - 1), ol = loopPoints(outline, 24), ramp = Math.max(bev, spacing * 1.5);
     const seed = pat.seed ?? 1, sh = rl.sharp ?? 1, inv = !!rl.invert, fn = (u: number, v: number) => p!.fn(u, v, seed);
     const sd = (x: number, y: number) => { let best = Infinity; for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length], ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey || 1e-18, t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / l2)); best = Math.min(best, Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t)); } return inside([x, y], ol) ? -best : best; };
     const zA = new Float32Array(nPts * nPts), zB = new Float32Array(nPts * nPts), okA = new Uint8Array(nPts * nPts), okB = new Uint8Array(nPts * nPts);
