@@ -636,3 +636,82 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
 .mxs-m .mxs-inl > .mxs-search { height: 34px; }
 .mxs-m .mxs-rlist { max-height: 460px; }
 .mxs-m .mxs-back .mxs-ic { transform: rotate(180deg); }
+
+/* ── desktop density: proportions of real desktop software (12.5px text, 28-30px controls) */
+.mxs.mxs-m { font: 500 12.5px/1.4 var(--mxs-font); }
+.mxs-m .mxs-top { gap: 12px; padding: 7px 12px 2px; }
+.mxs-m .mxs-tleft { gap: 10px; }
+.mxs-m .mxs-brand { gap: 7px; }
+.mxs-m .mxs-brand b { font-size: 14px; }
+.mxs-m .mxs-brand small { font-size: 11.5px; }
+.mxs-m .mxs-logo { width: 24px; height: 24px; border-radius: 7px; font-size: 13px; }
+.mxs-mb { height: 28px; padding: 0 11px; font-size: 12.5px; }
+.mxs-m .mxs-name { height: 30px; width: min(210px, 100%); padding: 0 12px; font-size: 12.5px; }
+.mxs-m .mxs-ib { width: 30px; height: 30px; }
+.mxs-m .mxs-top .mxs-btn { height: 30px; }
+.mxs-m .mxs-top .mxs-btn.mxs-accent { height: 32px; padding: 0 16px; font-size: 12.5px; gap: 6px; }
+.mxs-m .mxs-settings { width: 260px; padding: 10px; border-radius: 12px; left: 120px; }
+.mxs-menu { min-width: 220px; padding: 5px; border-radius: 12px; top: calc(100% + 5px); }
+.mxs-mi { height: 29px; font-size: 12.5px; border-radius: 7px; padding: 0 10px 0 4px; }
+.mxs-mk { width: 16px; }
+.mxs-kbd { font-size: 11.5px; }
+.mxs-msep { margin: 4px 5px; }
+.mxs-msub { top: -5px; min-width: 190px; }
+
+.mxs-m .mxs-body { gap: 8px; padding: 6px 10px 2px; grid-template-columns: auto minmax(0, 1fr) calc(320px * var(--mxs-ui)); }
+.mxs-m.mxs-nostrip .mxs-body { grid-template-columns: minmax(0, 1fr) calc(320px * var(--mxs-ui)); }
+.mxs-m .mxs-body.mxs-paged, .mxs-m.mxs-nostrip .mxs-body.mxs-paged, .mxs-m.mxs-nopanel .mxs-body.mxs-paged { grid-template-columns: minmax(0, 1fr); }
+.mxs-m .mxs-strip, .mxs-m .mxs-panel, .mxs-m .mxs-page, .mxs-m .mxs-stage { border-radius: 14px; }
+.mxs-m .mxs-strip-design { width: 82px; padding: 7px 6px; gap: 5px; }
+.mxs-m .mxs-fam { padding: 9px 2px 8px; gap: 4px; border-radius: 11px; font-size: 11.5px; }
+.mxs-m .mxs-panel { padding: 0 11px 12px; }
+.mxs-m .mxs-ptitle { padding: 10px 0 7px; font-size: 13px; }
+.mxs-m .mxs-seg { padding: 3px; margin-bottom: 8px; }
+.mxs-m .mxs-seg button { height: 26px; font-size: 12px; }
+.mxs-m .mxs-group { border-radius: 12px; padding: 9px 11px; margin-bottom: 7px; }
+.mxs-m details.mxs-group:not(.mxs-adv) > summary { padding: 9px 11px; }
+.mxs-m details.mxs-group:not(.mxs-adv) > :not(summary) { margin-left: 11px; margin-right: 11px; }
+.mxs-m details.mxs-group:not(.mxs-adv)[open] { padding-bottom: 10px; }
+.mxs-m .mxs-group h3, .mxs-m .mxs-adv summary { font-size: 12.5px; }
+.mxs-m .mxs-row { grid-template-columns: 82px minmax(0, 1fr); gap: 4px 8px; margin: 6px 0; }
+.mxs-m .mxs-row > label { font-size: 12px; }
+.mxs-m .mxs-num { grid-template-columns: minmax(40px, 1fr) 54px 24px; gap: 6px; }
+.mxs-m .mxs-row select, .mxs-m .mxs-row input[type="color"], .mxs-m .mxs-num input[type="number"], .mxs-m .mxs-pnums input, .mxs-m .mxs-search, .mxs-m .mxs-vsel, .mxs-m .mxs-field input, .mxs-m .mxs-field select, .mxs-m .mxs-inl > select, .mxs-m .mxs-inl > .mxs-search {
+  height: 28px; border-radius: 8px; font-size: 12px; padding: 0 7px; }
+.mxs-m .mxs-unit, .mxs-m .mxs-pnums { font-size: 11.5px; }
+.mxs-m .mxs-switch { width: 32px; height: 18px; border-radius: 9px; }
+.mxs-m .mxs-switch::after { top: 2px; left: 2px; width: 14px; height: 14px; }
+.mxs-m .mxs-switch:checked::after { left: 16px; }
+.mxs-m .mxs-chips { gap: 5px; }
+.mxs-m .mxs-chip, .mxs-m .mxs-gi { padding: 6px 2px; gap: 3px; border-radius: 10px; font-size: 11px; }
+.mxs-m .mxs-btn { height: 28px; padding: 0 12px; font-size: 12px; gap: 6px; }
+.mxs-m .mxs-btn.mxs-sm { height: 24px; padding: 0 9px; font-size: 11.5px; }
+.mxs-m .mxs-btn.mxs-wide { height: 32px; font-size: 12.5px; }
+.mxs-m .mxs-row .mxs-seg button { height: 24px; font-size: 11.5px; padding: 0 5px; }
+.mxs-m .mxs-linkb, .mxs-m .mxs-metrics small, .mxs-m .mxs-glabel, .mxs-m .mxs-pop-h, .mxs-m .mxs-warn, .mxs-m .mxs-amber { font-size: 11.5px; }
+.mxs-m .mxs-prof { border-radius: 10px; }
+.mxs-m .mxs-mot b, .mxs-m .mxs-zone b { font-size: 12px; }
+.mxs-m .mxs-mot small, .mxs-m .mxs-zone small { font-size: 11px; }
+.mxs-m .mxs-rlist { max-height: 400px; }
+
+.mxs-m .mxs-vt, .mxs-m .mxs-fit { width: 32px; height: 32px; }
+.mxs-m .mxs-fit { top: 10px; right: 10px; }
+.mxs-m .mxs-bottom { bottom: 10px; }
+.mxs-m .mxs-cube { right: 12px; bottom: 12px; }
+.mxs-m .mxs-pop { border-radius: 12px; }
+
+.mxs-status { min-height: 28px; padding: 2px 14px 6px; gap: 10px; font-size: 12px; }
+.mxs-st-pill { height: 24px; padding: 0 10px; gap: 6px; }
+.mxs-st-pill small { font-size: 11px; }
+.mxs-m .mxs-cadnote { height: 24px; padding: 0 10px; font-size: 11.5px; }
+.mxs-m .mxs-page { padding: 20px 24px; }
+.mxs-m .mxs-page h2 { font-size: 18px; }
+.mxs-m .mxs-card { border-radius: 14px; padding: 10px; }
+.mxs-m .mxs-qa { font-size: 13px; padding: 9px 0; }
+.mxs-m .mxs-qa p { font-size: 12.5px; }
+.mxs-m .mxs-ld-card { border-radius: 18px; }
+.mxs-m .mxs-ld-label { font-size: 13px; }
+.mxs-m .mxs-ld-eta { font-size: 12px; }
+@media (max-width: 1100px) { .mxs-m .mxs-body { grid-template-columns: auto minmax(0, 1fr) clamp(260px, 34vw, 310px); } .mxs-m .mxs-strip-design { width: 74px; } }
+@media (max-width: 760px) { .mxs-m .mxs-body, .mxs-m.mxs-nostrip .mxs-body, .mxs-m.mxs-nopanel .mxs-body { grid-template-columns: minmax(0, 1fr); } .mxs-m .mxs-strip-design { width: auto; } }
+.mxs-m .mxs-row { grid-template-columns: 92px minmax(0, 1fr); }
