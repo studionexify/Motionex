@@ -1,12 +1,12 @@
 // What the Modeller offers: only designs that build as valid, light CAD (see the surveys in tests/cad). Anything else is removed from the pickers.
 import type { Design } from '../workbench/design';
-/** Measured on a vase (tests/cad/vsurvey.test.ts): only these fit within 0.01 mm and stay light (plain 0.5 MB, outside ribs 4.6 MB of STEP). Every other relief is 10-80 MB or off by up to 0.3 mm. */
-export const VASE_RELIEFS: string[] = ['smooth', 'ribbed'];
+/** Measured on a vase and a bowl (tests/cad/vsurvey.test.ts): only these fit within 0.01 mm and stay light (STEP 3-11 MB). Every other relief is 20-80 MB or off by up to 0.3 mm. Rings on a bowl are 38 MB, so bowls do not offer them. */
+export const VASE_RELIEFS: string[] = ['smooth', 'ribbed', 'twist', 'wavy', 'vwaves', 'rings', 'interference'];
 export const COASTER_PATTERNS: Set<string> | null = new Set(["adire","argyle","brick","bubbles","bumps","chainmail","chevron","circuit","coffers","crochet","crosshatch","denimtwill","diamond","dimples","doric","fins","grooves","guilloche","hammered","herringbone","hexcells","hexdomes","honeycomb","houndstooth","huiwen","icecrack","kagome","kente","khatam","kikko","kuba","mashrabiya","meander","navajo","ndebele","netcross","netdiamond","nethex","netround","netslots","netsquare","nettri","netwave","opus","pinecone","pixel","polka","pyramid","quilted","ribbed","rinceau","rings","samekomon","sand","sayagata","selbu","smocking","studs","tartan","tatewaku","uroko","voronoi","vwaves","waffle","wanzi","wavy","woodgrain","xicalcoliuhqui","zellige","ziggurat","zulu"]);   // measured: each builds as a valid solid, changes the plate, in under about 80 s, STEP under 8 MB (tests/cad/survey.test.ts)
 /** A reason when this design's relief is not offered in CAD, else null. */
 export function relieflistAllowed(d: Design): string | null {
   if (d.family === 'coaster') return null;
-  if (!VASE_RELIEFS.includes(d.relief.kind)) return `${d.relief.kind} relief is not available as exact CAD on this part`;
+  if (!offers(d.family, d.relief.kind)) return `${d.relief.kind} relief is not available as exact CAD on this part`;
   if (d.relief.kind !== 'smooth' && (d.relief.side ?? 'outside') !== 'outside') return 'ribs on the inside are not available as light exact CAD';
   return null;
 }
@@ -15,6 +15,7 @@ export function relieflistAllowed(d: Design): string | null {
 export function offers(family: string, id: string): boolean {
   if (id === 'image') return true;   // an imported SVG, DXF or text (kept as exact outlines)
   if (family === 'coaster') return COASTER_PATTERNS ? COASTER_PATTERNS.has(id) : true;
+  if (family === 'bowl' && id === 'rings') return false;
   return VASE_RELIEFS.includes(id);
 }
 /** Put a design back inside what the CAD model can do (an old saved design may use a relief that was removed). */

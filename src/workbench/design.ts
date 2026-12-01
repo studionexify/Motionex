@@ -103,6 +103,7 @@ export const RELIEFS: { id: ReliefKind; name: string; group: string; count: numb
   { id: 'ribbed', name: 'Ribbed', group: 'Vertical', count: 60, depth: 1.2 },
   { id: 'grooves', name: 'Grooves', group: 'Vertical', count: 40, depth: 1.5 },
   { id: 'fins', name: 'Fins', group: 'Vertical', count: 24, depth: 3 },
+  { id: 'twist', name: 'Twisted ribs', group: 'Vertical', count: 24, depth: 1.5 },
   { id: 'rings', name: 'Rings', group: 'Rings', count: 30, depth: 1.2 },
   { id: 'wavy', name: 'Wavy', group: 'Waves', count: 12, depth: 3 },
   { id: 'guilloche', name: 'Guilloche', group: 'Waves', count: 40, depth: 1 },
@@ -207,6 +208,7 @@ export function relief(d: Design, t: number, th: number, R: number, raw = false)
     case 'ribbed': f = 0.5 + 0.5 * Math.cos(n * th); break;
     case 'grooves': f = -(Math.max(0, Math.cos(n * th)) ** 4); break;
     case 'fins': f = Math.max(0, Math.cos(n * th)) ** 12; break;
+    case 'twist': f = 0.5 + 0.5 * Math.cos(n * th + TAU * 1.5 * t); break;
     case 'rings': f = 0.5 + 0.5 * Math.cos(TAU * z / Math.max(1, d.height / n)); break;
     case 'wavy': f = Math.sin(n * th + TAU * 3 * t); break;
     case 'guilloche': f = 0.5 * (Math.sin(n * th + TAU * 5 * t) + Math.sin(n * th - TAU * 5 * t)); break;
@@ -448,6 +450,7 @@ function basicFlat(kind: string, u: number, v: number): number | null {
     case 'ribbed': return c(u);
     case 'grooves': return 1 - Math.max(0, Math.cos(P * u)) ** 4;
     case 'fins': return Math.max(0, Math.cos(P * u)) ** 12;
+    case 'twist': return c(u + v / 3);
     case 'rings': return c(Math.hypot(u, v));
     case 'wavy': return 0.5 + 0.5 * Math.sin(P * u + 1.2 * Math.sin(P * v / 3));
     case 'guilloche': return 0.5 + 0.25 * (Math.sin(P * (u + v / 2)) + Math.sin(P * (u - v / 2)));
