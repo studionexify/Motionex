@@ -18,7 +18,7 @@ type PointFn = (z: number, a: number) => Pt3;
 
 // ── angular patches of a wall (in the untwisted pattern frame `a`)
 interface APatch { c0: number; c1: number; strip: boolean; a0: number; a1: number }
-interface ASpec { ncol: number; patches: APatch[]; nudge: boolean }
+interface ASpec { ncol: number; patches: APatch[]; nudge: boolean; /** samples clustered towards each patch end (sections with cusps of infinite slope: petal, flower, fluted) */ graded?: boolean }
 
 /** Where the section has corners or cusps; the wall is cut there so every one stays a sharp edge. */
 export function angularSpec(d: Pick<Design, 'section' | 'sides'>): ASpec {
@@ -43,17 +43,19 @@ export function angularSpec(d: Pick<Design, 'section' | 'sides'>): ASpec {
   breaks = [...new Set(breaks.map((b) => Math.round(((b % TAU) + TAU) % TAU * 1e12) / 1e12))].sort((x, y) => x - y);
   if (breaks[0] > 1e-9) breaks.unshift(0);
   const patches = breaks.map((b, j) => ({ c0: j, c1: (j + 1) % breaks.length, strip: false, a0: b, a1: j + 1 < breaks.length ? breaks[j + 1] : TAU }));
-  return { ncol: breaks.length, patches, nudge: false };
+  return { ncol: breaks.length, patches, nudge: false, graded: d.section === 'petal' || d.section === 'flower' || d.section === 'fluted' };
 }
 export const uniformSpec = (n: number): ASpec => ({ ncol: n, nudge: false, patches: Array.from({ length: n }, (_, j) => ({ c0: j, c1: (j + 1) % n, strip: false, a0: (j * TAU) / n, a1: ((j + 1) * TAU) / n })) });
 
 // ── fitting one wall
 const DELTA = 1e-7;
-function angleAt(ap: ASpec, p: APatch, k: number, na: number): number {
+/** Angle at parameter u in [0, 1] of a patch: uniform, or graded (cosine spacing) so samples crowd into the cusps at the patch ends. */
+function angleU(ap: ASpec, p: APatch, u: number, k: number, na: number): number {
   if (p.strip) return k === 0 ? p.a0 - DELTA : p.a1 + DELTA;
-  const a = p.a0 + ((p.a1 - p.a0) * k) / (na - 1);
+  const g = ap.graded ? (1 - Math.cos(Math.PI * u)) / 2 : u, a = p.a0 + (p.a1 - p.a0) * g;
   return ap.nudge ? (k === 0 ? a + DELTA : k === na - 1 ? a - DELTA : a) : a;
 }
+const angleAt = (ap: ASpec, p: APatch, k: number, na: number): number => angleU(ap, p, k / (na - 1), k, na);
 const linspace = (a: number, b: number, n: number) => Array.from({ length: n }, (_, k) => (k === 0 ? a : k === n - 1 ? b : a + ((b - a) * k) / (n - 1)));
 
 interface Wall { S: BSplineSurface[][]; zb: number[]; ap: ASpec; dev: number }
@@ -88,7 +90,7 @@ function fitWall(P: PointFn, zb: number[], ap: ASpec, R: number, o: FitOpts): Wa
       }
       if (!p.strip) { c = 0; for (let iu = 0; iu < nu - 1; iu++) for (let iv = 0; iv < nz[i]; iv++) {
         if ((c++ % strideA) !== 0) continue;
-        const am = (angleAt(ap, p, iu, nu) + angleAt(ap, p, iu + 1, nu)) / 2, e = P(zs[iv], am), f = evalSurface(s, (iu + 0.5) / (nu - 1), iv / (nz[i] - 1), tmp);
+        const am = angleU(ap, p, (iu + 0.5) / (nu - 1), -1, nu), e = P(zs[iv], am), f = evalSurface(s, (iu + 0.5) / (nu - 1), iv / (nz[i] - 1), tmp);
         da = Math.max(da, Math.hypot(e[0] - f[0], e[1] - f[1], e[2] - f[2]));
       } }
       dev = Math.max(dev, dz, da);

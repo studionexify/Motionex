@@ -12,6 +12,7 @@ import { loopWire, offsetPolygon, polygonOf, type Loop, type P2 } from './curves
 import { offsetLoopOf, outlineLoop } from './outline';
 import { offsetLoop } from './offset';
 import { loopPoints, polyArea, traceRegion } from './trace';
+import { heightSolid, type HeightGrid } from './heightSurface';
 
 type Shape = ReturnType<Kernel['makeBaseBox']>;
 export interface PlateReport { levels: number; loops: number; supported: boolean; reason?: string; ms: number; notes?: string[]; laps?: Record<string, number> }
@@ -65,9 +66,82 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
   if (!reliefOn) { report.ms = performance.now() - t0; return { solid: body, report }; }
   const cell = c.diameter / Math.max(1, Math.round(rl.count)), pat = planarPattern(rl, cell), g = pat.geo, p = rl.kind === 'image' ? null : PATTERNS.find((x) => x.id === rl.kind);
   const unsupported = (reason: string) => { report.supported = false; report.reason = reason; report.ms = performance.now() - t0; return { solid: body, report }; };
+  /** Smooth relief (no sharp edges): a fitted B-spline height surface, intersected with the exact outline. */
+  const smoothPlate = (): { solid: Shape; report: PlateReport } => {
+    const bev = pat.bev, R = c.diameter / 2 * 1.03, dep = Math.min(rl.depth, c.mode === 'deboss' ? T - 0.8 : 6), sign = c.mode === 'deboss' ? -1 : 1;
+    // grid spacing from the pattern's size (≈8 samples per cell): a smooth field is captured by a coarse bicubic surface, and a light surface keeps the kernel's boolean fast
+    const spacing = Math.min(2.5, Math.max(0.8, cell / 8)), nPts = Math.ceil((2 * R) / spacing) + 1, step = (2 * R) / (nPts - 1), ol = loopPoints(outline, 24), ramp = Math.max(bev, spacing * 1.5);
+    const sd = (x: number, y: number) => { let best = Infinity; for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length], ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey || 1e-18, t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / l2)); best = Math.min(best, Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t)); } return inside([x, y], ol) ? -best : best; };
+    const grid: HeightGrid = { x0: -R, y0: -R, nx: nPts, ny: nPts, dx: step, dy: step, z: new Float32Array(nPts * nPts) };
+    for (let i = 0; i < nPts; i++) for (let j = 0; j < nPts; j++) {
+      const x = -R + i * step, y = -R + j * step, k = Math.min(1, Math.max(0, (-sd(x, y) - c.border) / ramp + 0.5));
+      grid.z[i * nPts + j] = T + sign * dep * pat.height(x / cell, y / cell) * k;
+    }
+    lap('height field');
+    const under = heightSolid(K, grid, 0, 2e-3);
+    lap('surface');
+    const outlinePrism = K.basicFaceExtrusion(K.makeFace(loopWire(K, outline, 0)), new K.Vector([0, 0, T + dep + 6])) as Shape;   // starts at the plate's flat bottom, reaches above the surface
+    const plate = outlinePrism.intersect(under as never) as Shape;
+    lap('intersect');
+    const v = K.measureVolume(plate), vPlain = K.measureVolume(body);
+    (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`SMOOTH v=${v.toFixed(1)} plain=${vPlain.toFixed(1)} valid=${isValidShape(K, plate)} type=${(plate as any).constructor.name}`);
+    if (!(v > 0) || !isValidShape(K, plate) || Math.abs(v - vPlain) > vPlain * 0.5) return unsupported('the kernel could not combine the smooth relief with the plate');
+    (report.notes ??= []).push(`smooth relief: bicubic surface through ${nPts}×${nPts} samples of the pattern formula (${spacing.toFixed(1)} mm apart); border ramp ${ramp.toFixed(1)} mm`);
+    report.ms = performance.now() - t0;
+    return { solid: asSolid(K, plate), report };
+  };
+  /** Hybrid relief (smooth shading with sharp jumps): the formula's own height is a bicubic surface on each side of the traced jump outline,
+   *  joined by vertical walls on that outline. */
+  const hybridPlate = (): { solid: Shape; report: PlateReport } => {
+    const iso = g!.levels[0].iso ?? 0.5, bev = pat.bev, R = c.diameter / 2 * 1.03, dep = Math.min(rl.depth, c.mode === 'deboss' ? T - 0.8 : 6), sign = c.mode === 'deboss' ? -1 : 1;
+    const spacing = Math.min(2.5, Math.max(0.8, cell / 10)), nPts = Math.ceil((2 * R) / spacing) + 1, step = (2 * R) / (nPts - 1), ol = loopPoints(outline, 24), ramp = Math.max(bev, spacing * 1.5);
+    const seed = pat.seed ?? 1, sh = rl.sharp ?? 1, inv = !!rl.invert, fn = (u: number, v: number) => p!.fn(u, v, seed);
+    const sd = (x: number, y: number) => { let best = Infinity; for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length], ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey || 1e-18, t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / l2)); best = Math.min(best, Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t)); } return inside([x, y], ol) ? -best : best; };
+    const zA = new Float32Array(nPts * nPts), zB = new Float32Array(nPts * nPts), okA = new Uint8Array(nPts * nPts), okB = new Uint8Array(nPts * nPts);
+    for (let i = 0; i < nPts; i++) for (let j = 0; j < nPts; j++) {
+      const x = -R + i * step, y = -R + j * step, raw = fn(x / cell, y / cell), k = Math.min(1, Math.max(0, (-sd(x, y) - c.border) / ramp + 0.5));
+      let h = Math.min(1, Math.max(0, raw)); if (sh !== 1) h = h ** sh; if (inv) h = 1 - h;
+      const z = T + sign * dep * h * k, idx = i * nPts + j;
+      if (raw > iso) { zA[idx] = z; okA[idx] = 1; } else { zB[idx] = z; okB[idx] = 1; }
+    }
+    // beyond its own region each side's surface continues with the nearest values (it is cut away there), so it stays smooth up to the jump
+    const fill = (z: Float32Array, ok: Uint8Array) => {
+      for (let pass = 0; pass < nPts * 2; pass++) {
+        let left = 0; const add: [number, number][] = [];
+        for (let i = 0; i < nPts; i++) for (let j = 0; j < nPts; j++) {
+          const idx = i * nPts + j; if (ok[idx]) continue; left++;
+          let sum = 0, n = 0;
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < nPts && b < nPts && ok[a * nPts + b]) { sum += z[a * nPts + b]; n++; } }
+          if (n) add.push([idx, sum / n]);
+        }
+        if (!left) return; if (!add.length) { for (let k = 0; k < z.length; k++) if (!ok[k]) { z[k] = T; ok[k] = 1; } return; }
+        for (const [idx, v] of add) { z[idx] = v; ok[idx] = 1; }
+      }
+    };
+    fill(zA, okA); fill(zB, okB); lap('height fields');
+    const grid = (z: Float32Array): HeightGrid => ({ x0: -R, y0: -R, nx: nPts, ny: nPts, dx: step, dy: step, z });
+    const underA = heightSolid(K, grid(zA), 0, 0), underB = heightSolid(K, grid(zB), 0, 0); lap('surfaces');
+    // the jump outline (region A = the formula above the jump level), extruded into vertical walls
+    const res = Math.max(24, Math.min(80, Math.ceil(cell / 0.3))), win = R / cell + 0.7;
+    const loops = traceRegion((u, v) => fn(u, v), { u0: -win, u1: win, v0: -win, v1: win, res, iso, tol: 1e-4 / cell }); lap('trace'); report.levels = 1; report.loops = loops.length;
+    const prisms = regions(loops).map((reg) => K.basicFaceExtrusion(K.makeFace(loopWire(K, scaleLoop(reg.outer, cell), -1), reg.holes.map((h) => loopWire(K, scaleLoop(h, cell), -1))), new K.Vector([0, 0, T + dep + 8])) as Shape);
+    const regionA = K.makeCompound(prisms) as Shape;
+    const outlinePrism = K.basicFaceExtrusion(K.makeFace(loopWire(K, outline, 0)), new K.Vector([0, 0, T + dep + 6])) as Shape;
+    const plateA = outlinePrism.intersect(underA as never) as Shape, partA = plateA.intersect(regionA as never) as Shape; lap('side A');
+    const plateB = outlinePrism.intersect(underB as never) as Shape, partB = plateB.cut(regionA as never) as Shape; lap('side B');
+    const plate = partA.fuse(partB as never) as Shape; lap('join');
+    const v = K.measureVolume(plate), vPlain = K.measureVolume(body);
+    (globalThis as { __cadLog?: (m: string) => void }).__cadLog?.(`HYBRID v=${v.toFixed(1)} plain=${vPlain.toFixed(1)} valid=${isValidShape(K, plate)}`);
+    if (!(v > 0) || !isValidShape(K, plate) || Math.abs(v - vPlain) > vPlain * 0.5) return unsupported('the kernel could not combine the hybrid relief with the plate');
+    (report.notes ??= []).push(`hybrid relief: bicubic surfaces through ${nPts}×${nPts} samples (${spacing.toFixed(1)} mm apart) on each side of the traced jump outline, vertical walls on the jumps`);
+    report.ms = performance.now() - t0;
+    return { solid: asSolid(K, plate), report };
+  };
   const vec = rl.kind === 'image' ? rl.vec : undefined;
   if (vec && rl.invert) return unsupported('inverted imported drawing');
   if (rl.kind === 'image' && !vec) return unsupported('a bitmap picture has no exact outline: import an SVG or DXF drawing');
+  if (!vec && rl.kind !== 'image' && (!g || !g.sharp) && c.mode !== 'through') return smoothPlate();
+  if (!vec && g && g.sharp && g.hybrid && p && c.mode !== 'through') return hybridPlate();
   if (!vec && (!g || !g.sharp || g.hybrid || !p)) return unsupported(!g ? 'smooth relief (fitted surface, later phase)' : 'hybrid shading (fitted surface, later phase)');
   const base = vec || !g ? 0 : g.base < 0.06 ? 0 : g.base;   // base is a histogram-bucket centre: ~0 means flat
   if (base > 0 && c.mode === 'through') return unsupported('stepped pattern cut through');
