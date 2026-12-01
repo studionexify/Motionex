@@ -12,9 +12,9 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
     if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
     if (kind === 'cad') {
       if (!K) throw new Error('CAD kernel not loaded');
-      const why = cadUnsupported(K, design);
+      const t0 = performance.now(), why = cadUnsupported(K, design);
       if (why) { (self as any).postMessage({ id, ok: false, kind: 'cad', unsupported: true, error: why, q: 'cad', key }); return; }
-      const t0 = performance.now(), m = cadBuiltMesh(K, design, 'view');
+      const m = cadBuiltMesh(K, design, 'view');
       (self as any).postMessage({ id, ok: true, kind: 'cad', mesh: m, q: 'cad', key, ms: Math.round(performance.now() - t0) }, [m.position.buffer, m.normal.buffer, m.src.buffer, m.outer.pos.buffer, m.edges.buffer]); return;
     }
     if (kind === 'stl') { const b = meshToStl(buildMesh(design, 'export')); (self as any).postMessage({ id, ok: true, stl: b }, [b]); return; }
