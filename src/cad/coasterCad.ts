@@ -44,6 +44,17 @@ export function isValidShape(K: Kernel, s: Shape): boolean {
   try { const oc = (K as any).getOC(); const a = new oc.BRepCheck_Analyzer((s as any).wrapped, true, false), ok = a.IsValid() as boolean; a.delete?.(); return ok; } catch { return true; }   // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
+/** The kernel's shape fixer: a solid it flags as invalid is repaired when it can be; returns the valid shape, or null. */
+export function repairShape(K: Kernel, s: Shape): Shape | null {
+  if (isValidShape(K, s)) return s;
+  try {
+    const oc = (K as any).getOC(), fix = new oc.ShapeFix_Shape((s as any).wrapped);   // eslint-disable-line @typescript-eslint/no-explicit-any
+    fix.Perform(); const fixed = (K as any).cast(fix.Shape()) as Shape;   // eslint-disable-line @typescript-eslint/no-explicit-any
+    fix.delete?.();
+    return isValidShape(K, fixed) ? fixed : null;
+  } catch { return null; }
+}
+
 /** Centre and radius when the loop is a circle (two exact half arcs). */
 function circleOf(lp: Loop): { c: P2; r: number } | null {
   if (lp.segs.length !== 2 || lp.segs[0].k !== 'A' || lp.segs[1].k !== 'A') return null;
@@ -252,10 +263,24 @@ export function buildPlate(K: Kernel, d: Design): { solid: Shape; report: PlateR
     const free = tools.filter(clear), edge = tools.filter((t) => !clear(t));
     report.notes = []; lap('classify');
     const parts: Shape[] = free.map((t) => t.solid);
+    let dropped = 0;
     if (edge.length) {
       const clip = K.basicFaceExtrusion(K.makeFace(offsetOutline(K, c, -dep - 2, -c.border)), new K.Vector([0, 0, 2 * dep + T + 4])) as Shape;
       let doneEdge = 0;
-      for (const t of edge) { progress('Trimming at the border', doneEdge++ / Math.max(1, edge.length)); try { let x = clip.intersect(t.solid as never) as Shape; if (!isValidShape(K, x) && t.vertical) { (report.notes ??= []).push('a border pocket has straight walls'); x = clip.intersect(t.vertical() as never) as Shape; } if (K.measureVolume(x) > 1e-6 && isValidShape(K, x)) parts.push(x); } catch { /* the tool lies outside the relief area */ } }
+      for (const t of edge) {
+        progress('Trimming at the border', doneEdge++ / Math.max(1, edge.length));
+        let x: Shape | null = null;
+        try {
+          const first = clip.intersect(t.solid as never) as Shape;
+          x = repairShape(K, first);
+          if (!x && t.vertical) { (report.notes ??= []).push('a border pocket has straight walls'); x = repairShape(K, clip.intersect(t.vertical() as never) as Shape); }
+          if (!x) x = first;   // not certified by the analyzer: still tried, and the final solid is checked (valid and a plausible weight) before it is accepted
+        } catch { x = null; }
+        if (!x) { dropped++; continue; }
+        let v = 0; try { v = K.measureVolume(x); } catch { v = 0; }
+        if (v > 1e-6) parts.push(x);   // a tool wholly outside the relief area simply has nothing left
+      }
+      if (dropped) return unsupported(`the kernel could not trim ${dropped} pocket${dropped > 1 ? 's' : ''} at the border`);
     }
     lap('trim');
     // The boolean is checked, because an edge that lands exactly on another edge can make a kernel boolean return nonsense:

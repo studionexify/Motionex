@@ -9,7 +9,7 @@ import { patternGeo } from '../../src/workbench/patterngeo';
 
 const BASIC = ['ribbed', 'grooves', 'fins', 'rings', 'wavy', 'guilloche', 'vwaves', 'bubbles', 'bumps', 'pyramid', 'diamond', 'hammered', 'sand'];
 it('survey', async () => {
-  const K = await kernel(), out = '/tmp/survey.jsonl';
+  const K = await kernel(), out = process.env.OUT ?? '/tmp/survey.jsonl';
   const ids = [...PATTERNS.map((p) => p.id), ...BASIC];
   const only = process.env.ONLY ? process.env.ONLY.split(',') : null;
   for (const id of ids) {
