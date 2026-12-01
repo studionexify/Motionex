@@ -1527,7 +1527,14 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const el = h('div', { class: 'mxs-profwrap' }, c, h('div', { class: 'mxs-pnums' }, h('label', {}, 'Ø'), rIn, h('label', {}, 'height'), zIn, h('span', { class: 'mxs-unit' }, 'mm')));
     let sel = 0, drag = false;
     const pad = 22, maxR = () => D().maxDiameter / 2;
-    const box = () => { const s = Math.min((W - 2 * pad) / (maxR() * 1.15), (Hh - 2 * pad) / D().height); return { s, ox: W / 2 - 6, oy: Hh - pad }; };
+    // Scale: the whole profile must fit. The axis sits near the middle (the mirrored ghost is drawn on its left); a wide, low piece (bowl, tray)
+    // would run off the right edge from there, so the axis moves left until the right half fits, and the scale never exceeds what the width allows.
+    const box = () => {
+      const R1 = maxR() * 1.15, sH = (Hh - 2 * pad) / D().height, mid = W / 2 - 6;
+      let ox = mid, s = sH;
+      if (R1 * sH > W - pad - mid) { ox = Math.max(pad + 10, W - pad - R1 * sH); s = Math.min(sH, (W - pad - ox) / R1); }
+      return { s, ox, oy: Hh - pad };
+    };
     const nk = (t: number) => 1 - D().narrowTop * t;   // points are drawn where the curve really is (after narrowing)
     const toPx = (p: ProfilePoint) => { const { s, ox, oy } = box(); return [ox + p.r * nk(p.t) * maxR() * s, oy - p.t * D().height * s]; };
     const fromPx = (x: number, y: number): ProfilePoint => { const { s, ox, oy } = box(); const t = Math.max(0, Math.min(1, (oy - y) / s / D().height)); return { r: Math.max(0.02, Math.min(1.15, (x - ox) / s / maxR() / Math.max(0.05, nk(t)))), t }; };
