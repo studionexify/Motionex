@@ -214,3 +214,21 @@ export async function writeModel(solids: Solid[], fmt: MeshFormat, base: string,
   const data = fmt === 'stl' ? stlBinary(merged(solids)) : fmt === 'stl-ascii' ? stlAscii(solids) : fmt === '3mf' ? await threeMF(solids, base, colours) : fmt === 'obj' ? obj(solids, base) : fmt === 'ply' ? ply(solids) : amf(solids, base);
   return { name: `${base}.${ext}`, data, mime: MIME[fmt] };
 }
+
+/** Look at a finished file before it is handed over: a reason when it would not open (empty, no triangles, truncated, or far too big for a slicer), else null. */
+export function checkExportFile(fmt: ModelFormat, f: { data: Uint8Array }): string | null {
+  const b = f.data, mb = b.length / 1048576;
+  if (b.length < 200) return 'The file came out empty: nothing was exported. Try again, and tell us if it happens twice.';
+  if (mb > 600) return `The file would be ${Math.round(mb)} MB, far more than a slicer can open. Lower the relief count or depth, or pick a plainer relief, and export again.`;
+  if (fmt === 'stl') {
+    const n = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(80, true);
+    if (n === 0) return 'The STL has no triangles: the model came out empty.';
+    if (84 + n * 50 !== b.length) return 'The STL is incomplete (its size does not match its triangle count).';
+  } else if (fmt === '3mf') {
+    if (b[0] !== 0x50 || b[1] !== 0x4b) return 'The 3MF is not a valid archive.';
+  } else if (fmt === 'step') {
+    const tail = new TextDecoder().decode(b.subarray(Math.max(0, b.length - 80)));
+    if (!tail.includes('END-ISO-10303-21')) return 'The STEP file is incomplete (it ends early).';
+  }
+  return null;
+}

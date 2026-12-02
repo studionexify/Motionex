@@ -13,6 +13,9 @@ export interface CadPart { name: string; shape: Shape; dx: number; dy: number }
 export interface CadSet { parts: CadPart[]; reports: Record<string, unknown>; supported: boolean; reason?: string }
 export type TessQuality = 'view' | 'export';
 const TOL: Record<TessQuality, [number, number]> = { view: [0.02, 0.12], export: [0.008, 0.08] };
+/** Export meshing rungs, coarse to fine (tolerance mm, angular rad), and the most triangles one part may have (about a 40 MB STL). */
+export const EXPORT_LADDER: [number, number][] = [[0.06, 0.2], [0.024, 0.14], [0.008, 0.08]];
+export const EXPORT_TRIANGLES = 800_000;
 
 const cache = new Map<string, CadSet>();
 const keyOf = (d: Design) => JSON.stringify({ c: d.coaster, r: { ...d.relief, map: d.relief.map ? d.relief.map.data.length : 0 } });
@@ -44,8 +47,20 @@ export function tessellate(shape: Shape, q: TessQuality): Tess {
   let m = tessCache.get(shape); if (!m) { m = new Map(); tessCache.set(shape, m); }
   const hit = m.get(q); if (hit) return hit;
   progress('Meshing the model', 0);
-  const [tolerance, angularTolerance] = TOL[q];
-  const me = (shape as any).mesh({ tolerance, angularTolerance }), ed = (shape as any).meshEdges({ tolerance, angularTolerance });   // eslint-disable-line @typescript-eslint/no-explicit-any
+  let [tolerance, angularTolerance] = TOL[q];
+  let me: any;   // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (q === 'export') {
+    // A dense relief (ribs, waves) meshed at the finest tolerance is millions of triangles: files of hundreds of MB that slicers
+    // (Bambu Studio, Orca) cannot load. Mesh coarse to fine and keep the finest rung whose triangle count stays within budget;
+    // triangles grow about 1 / tolerance, so the next rung is predicted from the last one and never built when it would not fit.
+    for (let r = 0; r < EXPORT_LADDER.length; r++) {
+      const [t, a] = EXPORT_LADDER[r];
+      me = (shape as any).mesh({ tolerance: t, angularTolerance: a }); tolerance = t; angularTolerance = a;   // eslint-disable-line @typescript-eslint/no-explicit-any
+      const n = me.triangles.length / 3;
+      if (r + 1 < EXPORT_LADDER.length && n * (t / EXPORT_LADDER[r + 1][0]) > EXPORT_TRIANGLES) break;
+    }
+  } else me = (shape as any).mesh({ tolerance, angularTolerance });   // eslint-disable-line @typescript-eslint/no-explicit-any
+  const ed = (shape as any).meshEdges({ tolerance, angularTolerance });   // eslint-disable-line @typescript-eslint/no-explicit-any
   const groups = me.faceGroups as { start: number; count: number }[], faceStart = new Uint32Array(groups.length + 1), faceZ = new Float32Array(groups.length);
   groups.forEach((g, i) => { faceStart[i] = g.start; let zmax = -Infinity; for (let t = g.start; t < g.start + g.count; t++) zmax = Math.max(zmax, me.vertices[me.triangles[t] * 3 + 2]); faceZ[i] = zmax; });
   faceStart[groups.length] = me.triangles.length;

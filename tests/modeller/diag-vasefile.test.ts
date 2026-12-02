@@ -16,7 +16,7 @@ it.skipIf(!process.env.STEP_DIAG)('vase files', async () => {
     const solids = await cadRevolvedExportSolids(K, d);
     const tris = solids.reduce((a, s) => a + s.soup.length / 9, 0);
     const out: string[] = [];
-    for (const f of ['stl', '3mf', 'obj'] as ModelFormat[]) { const r = await writeModel(solids, f, 'v'); out.push(`${f} ${(r.data.length / 1048576).toFixed(1)}MB`); }
+    for (const f of ['stl', '3mf', 'obj'] as ModelFormat[]) { const r = await writeModel(solids, f as never, 'v'); out.push(`${f} ${(r.data.length / 1048576).toFixed(1)}MB`); }
     const step = await cadRevolvedStepBytes(K, d, 'v');
     console.log('VASEFILE', label.padEnd(14), 'solids', solids.length, 'triangles', tris, '|', out.join(' '), '| step', (step.length / 1048576).toFixed(1) + 'MB', '|', Date.now() - t0, 'ms');
   }

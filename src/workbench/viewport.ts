@@ -7,7 +7,7 @@ import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { isCadFormat, writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
+import { checkExportFile, isCadFormat, writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
 import { writeStep } from '../io/step';
 import { cadSolids } from './cadbuild';
 import { ghosts, isStandPart } from './fitting';
@@ -350,7 +350,8 @@ export class StudioView {
       const end = (err?: Error, file?: ExportFile) => {
         if (over) return; over = true; this.exportCancel = null; this.onProgress?.(null);
         if (reuse) this.cadBusy = false; else w.terminate();
-        if (err) no(err); else ok(file!);
+        const bad = !err && file ? checkExportFile(format, file) : null;
+        if (err) no(err); else if (bad) no(new Error(bad)); else ok(file!);
       };
       this.exportCancel = () => {
         if (over) return; over = true; this.exportCancel = null; this.onProgress?.(null); w.terminate();
