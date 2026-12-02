@@ -8,7 +8,7 @@ describe('export names', () => {
   it('describe the piece', () => {
     const d = defaultDesign('vase'); d.relief = { ...d.relief, kind: 'ribbed', count: 60, depth: 1.2 }; d.section = 'flower'; d.sides = 6; d.twist = 45;
     const n = exportName(d);
-    expect(n).toMatch(/^vase-vase-flower6-twist45-ribbed-60x1p2-140x185mm-/);
+    expect(n).toMatch(/^vase-flower6-twist45-ribbed-60x1p2-140x185mm-/);
     expect(n).toMatch(/-[a-z0-9]{5}$/);
     expect(n).not.toMatch(/[^a-z0-9-]/);
   });

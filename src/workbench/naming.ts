@@ -30,7 +30,8 @@ export function exportName(d: Design, scope: 'all' | 'plate' | 'case' = 'all'): 
     if (c.caseOn) parts.push('case');
     if (scope !== 'all') parts.push(`only-${scope}`);
   } else {
-    parts.push(isStandPart(d) ? `${d.family}-stand-${slugify(fittingOf(d).stand)}` : d.family, slugify(d.outline));
+    parts.push(isStandPart(d) ? `${d.family}-stand-${slugify(fittingOf(d).stand)}` : d.family);
+    if (slugify(d.outline) !== d.family) parts.push(slugify(d.outline));   // 'vase-vase' says nothing twice
     if (d.section !== 'round') parts.push(`${d.section}${Math.round(d.sides)}`);
     if (d.twist) parts.push(`twist${Math.round(d.twist)}`);
     parts.push(relief, `${num(d.maxDiameter)}x${num(d.height)}mm`);
