@@ -34,6 +34,8 @@ export interface Fitting {
   splay: number;
   /** Leg thickness (mm). */
   legSize: number;
+  /** Pedestal wall and hollow-leg wall (mm). Unset: derived from the leg size and the build. */
+  standWall?: number;
   /** Stand build: 'light' = hollow legs and a slim deck (fast, little filament); 'heavy' = thicker legs with
    *  foot pads and a solid deck (weight low down, hard to tip); 'standard' in between. */
   build?: StandBuild;

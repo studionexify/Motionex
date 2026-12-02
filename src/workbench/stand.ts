@@ -96,7 +96,7 @@ export function buildStand(d: Design): StandModel | null {
   const seat = f.seat !== 'none', holeR = seat ? holeDia(f) / 2 : 0, hubR = holeR + seatLand(f) + 2;
   const deck = deck0 + bd;
   const T = Math.min(deck, clamp(f.thickness, 1.2, 8));
-  const leg = type.leg, wall = light ? 1.8 : Math.max(2.4, size * (heavy ? 0.36 : 0.22));
+  const leg = type.leg, wall = f.standWall ? clamp(f.standWall, 1.2, 10) : light ? 1.8 : Math.max(2.4, size * (heavy ? 0.36 : 0.22));
   const halfTop = leg ? (size * leg.d0) / 2 : wall / 2;
   // rim wide enough to carry the leg tops; a small shade gets a solid deck instead of hub + spokes
   // leg centre line: the leg (square corners too) stays on the flange, and the rim reaches under its inner edge
@@ -140,7 +140,7 @@ export function buildStand(d: Design): StandModel | null {
       return ([[-h, -t], [h, -t], [h, t], [-h, t]] as Pt[]).map(([x, y]) => [rc * c + x * c - y * s, rc * s + x * s + y * c] as Pt);
     };
     // light: hollow legs, a 2.4 mm wall around a void that opens at the foot (the deck closes the other end)
-    const LW = 2.4, hollow = (i: number, u: number): Pt[] | null => {
+    const LW = f.standWall ? clamp(f.standWall, 1.2, 10) : 2.4, hollow = (i: number, u: number): Pt[] | null => {
       if (!light) return null;
       const a = (i / N) * TAU + Math.PI / 2 + twist * u, c = Math.cos(a), s = Math.sin(a), rc = Rc0 + off(u), h = (size * lerp(leg.d0, leg.d1, u)) / 2 - LW;
       if (leg.shape === 'round') return h > 1.2 ? circle(h, 28, rc * c, rc * s) : null;

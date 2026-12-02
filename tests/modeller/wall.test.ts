@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultDesign, floorOf, makeInner, MIN_WALL, wallAt } from '../../src/workbench/design';
 import { exportSolids } from '../../src/workbench/meshbuild';
+import { applyStand } from '../../src/workbench/stand';
 import { cadSolids } from '../../src/workbench/cadbuild';
 import { writeStep } from '../../src/io/step';
 import { kernel } from '../cad/kernel';
@@ -43,5 +44,10 @@ describe('wall profile', () => {
     for (const s of (shape.solids?.length ? shape.solids : [shape])) { const m = s.mesh({ tolerance: 0.05, angularTolerance: 0.2 }); const v = m.vertices, t = m.triangles; const soup = new Float32Array(t.length * 3); for (let i = 0; i < t.length; i++) soup.set(v.slice(t[i] * 3, t[i] * 3 + 3), i * 3); cad += volume(soup); }
     const mesh = exportSolids(d).reduce((a, s) => a + volume(s.soup), 0);
     expect(Math.abs(cad - mesh) / mesh).toBeLessThan(0.03);
+  }, 120_000);
+  it('stand: the wall setting thickens a pedestal; unset keeps the old automatic wall', () => {
+    const mk = (w?: number) => { const d = defaultDesign('shade'); d.part = 'stand'; applyStand(d.fitting!, 'drum'); d.fitting!.standWall = w; return exportSolids(d).reduce((a, s) => a + volume(s.soup), 0); };
+    const auto = mk(undefined), thick = mk(7), thin = mk(1.4);
+    expect(thick).toBeGreaterThan(auto * 1.05); expect(thin).toBeLessThan(auto);
   }, 120_000);
 });

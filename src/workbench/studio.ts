@@ -803,7 +803,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
           row('Clear height', num(() => f.standHeight, (v) => { F().standHeight = v; }, 30, 250, 1, 'mm', dChange), 'Room under the deck for the holder and cable.'),
           row(ped ? 'Feet' : 'Legs', num(() => f.legs, (v) => { F().legs = v; }, 3, 8, 1, '', dChange)),
           f.stand !== 'drum' && f.stand !== 'hourglass' ? row('Lean', num(() => f.splay, (v) => { F().splay = v; }, 0, 30, 1, '°', dChange)) : null,
-          row(ped ? 'Wall' : 'Leg thickness', num(() => f.legSize, (v) => { F().legSize = v; }, 6, 30, 0.5, 'mm', dChange)));
+          row(ped ? 'Size' : 'Leg thickness', num(() => f.legSize, (v) => { F().legSize = v; }, 6, 30, 0.5, 'mm', dChange)),
+          ped || (f.build ?? 'standard') === 'light' ? row(ped ? 'Wall thickness' : 'Wall (hollow legs)', num(() => f.standWall ?? 0, (v) => { F().standWall = v || undefined; }, 0, 10, 0.2, 'mm', dChange), '0 = automatic from the size and build. The pedestal wall, or the wall of hollow (light) legs.') : null);
       }
     }
     const warns = fittingWarnings(d), seat = seatOf(d);
