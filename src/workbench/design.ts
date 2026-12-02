@@ -159,7 +159,12 @@ export function sectionMul(d: Pick<Design, 'sides' | 'depth' | 'section'>, th: n
     case 'petal': return 1 - k * (1 - Math.abs(Math.cos((n * th) / 2)));
     case 'star': { const u = frac((n * th) / TAU); return 1 - k * 2 * Math.abs(u - 0.5); }
     case 'fluted': return 1 - k * 0.5 * Math.max(0, Math.cos(n * th)) ** 0.6;
-    case 'flower': return 1 - k * (1 - Math.abs(Math.cos((n * th) / 2)) ** 0.5);
+    case 'flower': {
+      // |cos|^0.5 has a zero-angle slit at every notch (infinite slope on both sides), which no CAD kernel can face or mesh cleanly.
+      // (c² + ε²)^¼ is the same curve, rounded to a ~0.2 mm hairpin at the notch, rescaled to run exactly 0 … 1.
+      const E = 0.02, c = Math.abs(Math.cos((n * th) / 2)), lo = Math.sqrt(E), g = ((c * c + E * E) ** 0.25 - lo) / ((1 + E * E) ** 0.25 - lo);
+      return 1 - k * (1 - g);
+    }
     case 'teeth': return 1 - k * frac((n * th) / TAU);
   }
 }
