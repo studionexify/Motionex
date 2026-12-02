@@ -11,9 +11,9 @@ import { edgeReport, weld } from '../../src/io/modelexport';
 const require = createRequire(import.meta.url);
 interface OMesh { name?: string; attributes: { position: { array: number[] } }; index: { array: number[] }; brep_faces?: unknown[] }
 let occt: { ReadStepFile(b: Uint8Array, p: object | null): { success: boolean; meshes: OMesh[] } } | null = null;
-async function read(bytes: Uint8Array) {
+async function read(bytes: Uint8Array, defl = 0.0005) {
   occt ??= await require('occt-import-js')();
-  return occt!.ReadStepFile(bytes, { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.0005, angularDeflection: 0.05 });
+  return occt!.ReadStepFile(bytes, { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: defl, angularDeflection: 0.05 });
 }
 const volume = (pos: ArrayLike<number>, idx: ArrayLike<number>) => {
   let s = 0;
@@ -25,10 +25,10 @@ const volume = (pos: ArrayLike<number>, idx: ArrayLike<number>) => {
 };
 const soupVolume = (soup: Float32Array) => { const idx = new Uint32Array(soup.length / 3).map((_, i) => i); return volume(soup, idx); };
 
-async function check(d: Design, label: string) {
+async function check(d: Design, label: string, defl = 0.0005) {
   const solids = cadSolids(d);
   const bytes = writeStep(solids, 'piece'), st = cadStats(solids);
-  const r = await read(bytes);
+  const r = await read(bytes, defl);
   expect(r.success, `${label} reads`).toBe(true);
   const names = r.meshes.map((m) => m.name);
   expect(r.meshes.length, `${label} bodies ${names}`).toBe(solids.length);
@@ -58,7 +58,10 @@ describe('modeller STEP (CAD)', () => {
     }, 180_000);
   }
 
-  const variants: [string, (d: Design) => void, number][] = [
+  // [label, edit, volume tolerance, read-back mesh deflection (bbox ratio)]. Bubbles are a very dense relief: its surfaces carry
+  // ~160k control points each and the read-back mesher cannot close such faces at the fine default deflection (the solid itself
+  // is closed: 0 open edges at 0.003), so that one is read back more coarsely.
+  const variants: [string, (d: Design) => void, number, number?][] = [
     ['faceted twisted', (d) => { d.section = 'faceted'; d.sides = 6; d.twist = 90; }, 0.02],
     ['star', (d) => { d.section = 'star'; d.sides = 7; }, 0.02],
     ['teeth', (d) => { d.section = 'teeth'; d.sides = 12; }, 0.02],
@@ -66,12 +69,12 @@ describe('modeller STEP (CAD)', () => {
     ['squircle', (d) => { d.section = 'square'; d.depth = 0.4; }, 0.02],
     ['ribbed', (d) => { d.relief = { ...d.relief, kind: 'ribbed', count: 40, depth: 1.5 }; }, 0.05],
     ['wavy inside+outside', (d) => { d.relief = { ...d.relief, kind: 'wavy', count: 12, depth: 3, side: 'both' }; }, 0.05],
-    ['bubbles', (d) => { d.relief = { ...d.relief, kind: 'bubbles', count: 18, depth: 2.5 }; }, 0.05],
+    ['bubbles', (d) => { d.relief = { ...d.relief, kind: 'bubbles', count: 18, depth: 2.5 }; }, 0.05, 0.003],
   ];
-  for (const [label, edit, tolVol] of variants) {
+  for (const [label, edit, tolVol, defl] of variants) {
     it(`vase ${label}`, async () => {
       const d = defaultDesign('vase'); edit(d);
-      const c = await check(d, label);
+      const c = await check(d, label, defl);
       const meshVol = exportSolids(d).reduce((a, s) => a + Math.abs(soupVolume(s.soup)), 0);
       console.log(label, JSON.stringify({ ...c.st, kb: Math.round(c.bytes / 1024), vol: +(c.vol / meshVol).toFixed(4), dev: c.report.map((r) => +r.dev.toFixed(4)) }));
       expect(Math.abs(c.vol / meshVol - 1)).toBeLessThan(tolVol);
