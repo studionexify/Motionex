@@ -8,8 +8,8 @@ import { weld } from '../../src/io/modelexport';
 const require = createRequire(import.meta.url);
 async function open(d: Design, label: string) {
   const occt = await require('occt-import-js')();
-  const t0 = Date.now(); const solids = cadSolids(d); const bytes = writeStep(solids, 'p');
-  const r = occt.ReadStepFile(bytes, { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.0005, angularDeflection: 0.05 });
+  const t0 = Date.now(); const solids = cadSolids(d, 'all', process.env.STEP_TOL ? +process.env.STEP_TOL : undefined); const bytes = writeStep(solids, 'p');
+  const r = occt.ReadStepFile(bytes, { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: process.env.STEP_DEFL ? +process.env.STEP_DEFL : 0.0005, angularDeflection: 0.05 });
   for (const m of r.meshes) {
     const p = m.attributes.position.array as number[], ix = m.index.array as number[];
     const soup = Float32Array.from({ length: ix.length * 3 }, (_, k) => p[ix[Math.floor(k / 3)] * 3 + (k % 3)]);
