@@ -9,7 +9,7 @@
 import { boundary, evalSurface, fitSurface, type BSplineSurface } from '../io/bspline';
 import { weld } from '../io/modelexport';
 import type { CadEdge, CadFace, CadSolid, CadUse, CadVertex, Pt3 } from '../io/step';
-import { makeInner, surfaceParts, twistAt, type Design } from './design';
+import { floorOf, makeInner, surfaceParts, twistAt, type Design } from './design';
 import { isStandPart, seatOf } from './fitting';
 import { exportSolids, finestFeature, type ExportScope } from './meshbuild';
 import { progress } from '../cad/progress';
@@ -141,7 +141,7 @@ export const lastReport: { items: CadReport[] } = { items: [] };
 
 function revolved(d: Design, tol = DEFAULT_TOL): CadSolid[] {
   const H = d.height, seat = seatOf(d), open = d.openBottom || !!seat;
-  const floor = open ? 0 : Math.min(H * 0.3, d.wall * 0.6 + 1.2);
+  const floor = open ? 0 : floorOf(d);
   const po = surfaceParts(d, 'outer'), pi = surfaceParts(d, 'inner');
   const mk = (parts: ReturnType<typeof surfaceParts>): PointFn => (z, a) => {
     const th = a + twistAt(d, z), r = parts.radius(z, th, parts.rel(z, th));

@@ -5,7 +5,7 @@
 import { PRESETS } from '../plugins/motionex/presets';
 import type { LayerEffect, LayerMode, MotionBrush, WaveShape } from '../plugins/motionex/model';
 import { effectPhase } from '../plugins/motionex/modifier';
-import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, warpable, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
+import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, warpable, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, floorOf, MIN_WALL, wallAt, type Design, type Family, type ProfilePoint, type WallPoint } from './design';
 import { heightBytes, type HeightMap } from './reliefs';
 import { fileToMap, fileToVector, textToMap, textToVector } from './relief-import';
 import { offers, sanitizeDesign, EXACT_PATTERNS } from '../cad/allowed';
@@ -844,6 +844,20 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         row('Twist shape', select([['linear', 'Even'], ['s', 'S-curve'], ['wave', 'Back and forth']], () => D().twistShape, (v) => (D().twistShape = v), dChange)),
         row('Wall thickness', num(() => D().wall, (v) => (D().wall = v), S.slice.lineWidth, 8, 0.05, 'mm', dChange), `${wallLines(D(), S.slice)} line${wallLines(D(), S.slice) > 1 ? 's' : ''} per layer`),
         row('Open bottom', toggle(() => D().openBottom, (v) => (D().openBottom = v), dChange))));
+      {   // wall thickness along the height, and the base: both change the exact inner surface (CAD, preview and every export follow)
+        const d = D(), pts = d.wallProfile ?? [], list = h('div', { class: 'mxs-regions' });
+        const setProfile = (p: WallPoint[] | undefined) => { d.wallProfile = p; dChange(); renderPanel(); };
+        pts.forEach((p, i) => list.append(h('div', { class: 'mxs-region' },
+          row('Height', num(() => Math.round(p.t * 100), (v) => (p.t = v / 100), 0, 100, 1, '%', dChange)),
+          row('Thickness', num(() => p.w, (v) => (p.w = v), MIN_WALL, 12, 0.05, 'mm', dChange)),
+          ibtn('trash', 'Remove this point', () => { const rest = pts.filter((_, k) => k !== i); setProfile(rest.length ? rest : undefined); }))));
+        const w = d.wall, preset = (label: string, p: WallPoint[] | undefined) => { const b = h('button', { class: 'mxs-btn mxs-sm' }, label); b.onclick = () => setProfile(p); return b; };
+        const add = h('button', { class: 'mxs-btn mxs-sm' }, icon('plus', 12), 'Add point'); add.onclick = () => { const base = pts.length ? pts : [{ t: 0, w }, { t: 1, w }]; setProfile([...base, { t: 0.5, w: wallAt(d, 0.5) }]); };
+        right.append(group('Wall profile', list,
+          h('div', { class: 'mxs-btnrow mxs-wrap' }, preset('Even', undefined), preset('Thick base', [{ t: 0, w: w * 2 }, { t: 0.35, w }, { t: 1, w }]), preset('Thick rim', [{ t: 0, w }, { t: 0.7, w }, { t: 1, w: w * 2 }]), preset('Tapered', [{ t: 0, w: w * 1.8 }, { t: 1, w: w * 0.8 }]), add),
+          h('p', { class: 'mxs-hint mxs-keep' }, pts.length ? 'Thickness is eased between the points, from the base (0 %) to the rim (100 %). The inner wall is rebuilt as exact CAD.' : 'One thickness everywhere. Use a preset or add points to vary it up the piece.'),
+          d.openBottom ? null : row('Base thickness', num(() => floorOf(d), (v) => (d.floorThickness = v), 0.6, Math.max(1, d.height * 0.3), 0.1, 'mm', dChange))));
+      }
       if (isLamp(D())) right.append(fittingGroup());
     } else if (S.designTab === 'relief') {
       const rl = D().relief;

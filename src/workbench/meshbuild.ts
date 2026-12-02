@@ -6,7 +6,7 @@ import { surfaceGrid, triangulate } from './surfacegrid';
 import { faceMesh } from './tessellate';
 import { caseMesh, plateMesh } from './coaster';
 import { plateHeightMesh } from './coasterPreview';
-import { makeInner, surfaceParts, type Design } from './design';
+import { floorOf, makeInner, surfaceParts, type Design } from './design';
 import { isStandPart, seatOf } from './fitting';
 import { buildStand, standSoup } from './stand';
 import { paintActive, triangleSlots, type PartRange } from './paint';
@@ -119,7 +119,7 @@ export function buildMesh(d: Design, q: MeshQuality): BuiltMesh {
   const o = gridSize(d, q, 'outer'), i2 = gridSize(d, q, 'inner'), cols = Math.max(o.cols, i2.cols);
   const W = cols + 1, G = (o.rows + 1) * W, G2 = (i2.rows + 1) * W;
   const seat = seatOf(d), open = d.openBottom || !!seat;
-  const floor = open ? 0 : Math.min(d.height * 0.3, d.wall * 0.6 + 1.2);
+  const floor = open ? 0 : floorOf(d);
   const eps = Math.max(1e-4, Math.abs(d.relief.depth) * 0.002);
   // flat stretches: largest block whose fan stays within 0.02 mm of the true surface (chord ≤ √(8·R·tol))
   const Rmin = Math.max(5, (d.maxDiameter / 2) * 0.5), blockMM = Math.min(8, Math.sqrt(8 * Rmin * 0.02) * 1.4);

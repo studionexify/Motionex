@@ -47,6 +47,10 @@ export interface Design {
   narrowTop: number;     // -0.6..0.6
   relief: Relief;
   wall: number;          // mm, for the STL wall and estimate
+  /** Wall thickness along the height (t = 0 base … 1 rim, mm). Unset: the single `wall` value everywhere. */
+  wallProfile?: WallPoint[];
+  /** Thickness of the closed base, mm. Unset: derived from `wall`. */
+  floorThickness?: number;
   openBottom: boolean;
   /** Coaster set (family 'coaster'): plates, their shape and the case. */
   coaster?: CoasterSet;
@@ -288,13 +292,26 @@ export function surfaceParts(d: Design, face: 'outer' | 'inner') {
     edges: (z: number, th: number) => { if (!on) return null; const t = row(z); return reliefEdges(d, t, th - lastTw, lastR); },
     /** face radius given the relief offset */
     radius: (z: number, th: number, rel: number) => {
-      row(z); const b = lastR * sectionMul(d, th - lastTw);
-      return face === 'outer' ? Math.max(1, b + rel) : Math.max(0.5, b - d.wall - rel);
+      const t = row(z), b = lastR * sectionMul(d, th - lastTw);
+      return face === 'outer' ? Math.max(1, b + rel) : Math.max(0.5, b - wallAt(d, t) - rel);
     },
   };
 }
 
 /** Radius (mm) of the inner wall face: the outer shape minus the wall, with the relief inside if asked. */
+export interface WallPoint { t: number; w: number }
+export const MIN_WALL = 0.4;
+/** Wall thickness (mm) at height fraction t: the profile when there is one (eased between its points), else the single wall value. */
+export function wallAt(d: Design, t: number): number {
+  const p = d.wallProfile;
+  if (!p || !p.length) return d.wall;
+  const s = p.length > 1 ? [...p].sort((a, b) => a.t - b.t) : p;
+  if (t <= s[0].t) return Math.max(MIN_WALL, s[0].w);
+  for (let i = 1; i < s.length; i++) if (t <= s[i].t) { const u = (t - s[i - 1].t) / Math.max(1e-9, s[i].t - s[i - 1].t), e = u * u * (3 - 2 * u); return Math.max(MIN_WALL, s[i - 1].w + (s[i].w - s[i - 1].w) * e); }
+  return Math.max(MIN_WALL, s[s.length - 1].w);
+}
+/** Closed-base thickness, mm. */
+export const floorOf = (d: Design) => Math.min(d.height * 0.3, d.floorThickness ?? d.wall * 0.6 + 1.2);
 export function makeInner(d: Design) {
   const pts = sortedProfile(d), Rmax = d.maxDiameter / 2, tw = (d.twist * Math.PI) / 180;
   return (z: number, th: number): number => {
@@ -302,7 +319,7 @@ export function makeInner(d: Design) {
     const R = profileR(d, t, pts) * Rmax * (1 - d.narrowTop * t);
     const a = th - tw * twistEase(d, t);
     const side = d.relief.side ?? 'outside';
-    return Math.max(0.5, R * sectionMul(d, a) - d.wall - (side !== 'outside' ? relief(d, t, a, R) : 0));
+    return Math.max(0.5, R * sectionMul(d, a) - wallAt(d, t) - (side !== 'outside' ? relief(d, t, a, R) : 0));
   };
 }
 
