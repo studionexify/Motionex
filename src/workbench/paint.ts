@@ -8,7 +8,7 @@ import { weldIds } from '../io/modelexport';
 export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part' | 'brush' | 'fill';
 /** One brush stroke: dabs of radius r (mm) on a part, stored as x,y,z (part coordinates) and the surface normal there.
  *  A fill uses the same shape: one seed (x,y,z,nx,ny,nz) and `r` = the sharpest edge in degrees the fill will not cross. */
-export interface BrushStroke { r: number; part: string; p: number[]; /** sphere brush: also takes surfaces that face away */ s?: boolean; /** fill: spread over triangles that share the seed's colour, ignoring edges */ same?: boolean }
+export interface BrushStroke { r: number; part: string; p: number[]; /** sphere brush: also takes surfaces that face away */ s?: boolean; /** 'col': a stripe the full height of the piece; 'ring': a band all the way round */ v?: 'col' | 'ring'; /** fill: spread over triangles that share the seed's colour, ignoring edges */ same?: boolean }
 export type PaintFace = 'outer' | 'inner' | 'top' | 'bottom';
 export interface PaintRegion {
   id: string; kind: PaintKind;
@@ -25,7 +25,7 @@ export interface PaintRegion {
   /** brush: the strokes */
   strokes?: BrushStroke[];
 }
-export interface PaintSet { palette: string[]; regions: PaintRegion[] }
+export interface PaintSet { palette: string[]; regions: PaintRegion[]; /** Gap fill: patches of one colour smaller than this (mm²) take the colour around them. 0 / unset: off. */ gapArea?: number }
 /** One printed part inside a mesh: its triangle range and where its own origin sits (coaster plates are laid out side by side). */
 export interface PartRange { part: string; from: number; to: number; ox: number; oy: number }
 
@@ -103,9 +103,12 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
     }
     out[t] = slot;
   }
+  if ((d.paint?.gapArea ?? 0) > 0) gapFill(soup, ranges, out, d.paint!.gapArea!);
   return out;
 }
 
+/** Distance along the wall's circumference between two points seen from the axis: a stripe at one azimuth follows the vase up its profile. */
+export const arcDist = (ax: number, ay: number, bx: number, by: number) => { let d = Math.atan2(ay, ax) - Math.atan2(by, bx); d = Math.abs(d - Math.round(d / (2 * Math.PI)) * 2 * Math.PI); return d * Math.hypot(ax, ay); };
 const CELL = 2, cellKey = (x: number, y: number, z: number) => ((Math.floor(x / CELL) + 512) * 1024 + (Math.floor(y / CELL) + 512)) * 1024 + (Math.floor(z / CELL) + 512);
 /** Triangles under each brush region: centroid within the dab radius and facing the same way as the surface under the brush. */
 function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
@@ -128,6 +131,22 @@ function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintReg
     for (const st of r.strokes) {
       const pi = rIndex.get(st.part); if (pi === undefined) continue;
       const rr = st.r * st.r, reach = Math.ceil(st.r / CELL);
+      if (st.v) {   // vertical: a stripe the full height at the click; horizontal: a band all the way round at the click's height (same side of the wall)
+        const seen = new Set<string>(), step = Math.max(0.5, st.r / 2);
+        for (let k = 0; k + 5 < st.p.length; k += 6) {
+          const px = st.p[k], py = st.p[k + 1], pz = st.p[k + 2], key = st.v === 'col' ? `${Math.round(px / step)},${Math.round(py / step)}` : `${Math.round(pz / step)}`;
+          if (seen.has(key)) continue; seen.add(key);
+          const nr0 = (st.p[k + 3] * px + st.p[k + 4] * py) / (Math.hypot(px, py) || 1);
+          for (let t = 0; t < n; t++) {
+            if (part[t] !== pi || m[t]) continue;
+            const cx = c[t * 6], cy = c[t * 6 + 1], cz = c[t * 6 + 2], nx = c[t * 6 + 3], ny = c[t * 6 + 4], nz = c[t * 6 + 5];
+            if (st.v === 'col') { if (arcDist(cx, cy, px, py) > st.r || nx * st.p[k + 3] + ny * st.p[k + 4] + nz * st.p[k + 5] < 0.3) continue; }
+            else { const nr = (nx * cx + ny * cy) / (Math.hypot(cx, cy) || 1); if (Math.abs(cz - pz) > st.r || Math.abs(nr) < 0.15 || nr * nr0 <= 0) continue; }
+            m[t] = 1;
+          }
+        }
+        continue;
+      }
       for (let k = 0; k + 5 < st.p.length; k += 6) {
         const px = st.p[k], py = st.p[k + 1], pz = st.p[k + 2], bx = Math.floor(px / CELL), by = Math.floor(py / CELL), bz = Math.floor(pz / CELL);
         for (let ix = bx - reach; ix <= bx + reach; ix++) for (let iy = by - reach; iy <= by + reach; iy++) for (let iz = bz - reach; iz <= bz + reach; iz++) {
@@ -148,7 +167,8 @@ function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintReg
 
 /** Bucket fill: from each seed, spread over neighbouring triangles (shared edges) until an edge is sharper than the seed's angle.
  *  Works on the triangles it is given, so the preview mesh and the export mesh each fill to the same edges. */
-function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
+/** Triangle graph of a soup: normals, centroids (part coordinates), part index and the neighbour across each edge (-1: none or more than one). */
+function meshGraph(soup: ArrayLike<number>, ranges: PartRange[]) {
   const n = soup.length / 9, { ids, verts } = weldIds(soup instanceof Float32Array ? soup : Float32Array.from(soup as ArrayLike<number>)), nv = verts.length / 3;
   const nrm = new Float32Array(n * 3), cen = new Float32Array(n * 3), part = new Uint16Array(n), nb = new Int32Array(n * 3).fill(-1), edge = new Map<number, number>();
   let ri = 0;
@@ -166,6 +186,11 @@ function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs
       else if (o >= 0) { const sa = nb[t * 3] === -1 ? 0 : nb[t * 3 + 1] === -1 ? 1 : 2, sb = nb[o * 3] === -1 ? 0 : nb[o * 3 + 1] === -1 ? 1 : 2; nb[t * 3 + sa] = o; nb[o * 3 + sb] = t; edge.set(key, -1); }   // an edge shared by a third triangle stays unjoined
     }
   }
+  return { n, nrm, cen, part, nb };
+}
+
+function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
+  const { n, nrm, cen, part, nb } = meshGraph(soup, ranges);
   const rIndex = new Map(ranges.map((r, i) => [r.part, i]));
   regs.forEach((r, idx) => {
     if (r.kind !== 'fill' || !r.strokes?.length) return;
@@ -194,4 +219,21 @@ function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs
     }
     masks.set(r.id, m);
   });
+}
+
+/** Gap fill: a patch of one colour (triangles joined edge to edge) smaller than `minArea` mm² takes the colour that surrounds it most. */
+function gapFill(soup: ArrayLike<number>, ranges: PartRange[], out: Uint8Array, minArea: number) {
+  const { n, nb } = meshGraph(soup, ranges), orig = out.slice(), comp = new Int32Array(n).fill(-1);
+  const area = (t: number) => { const k = t * 9, ux = soup[k + 3] - soup[k], uy = soup[k + 4] - soup[k + 1], uz = soup[k + 5] - soup[k + 2], wx = soup[k + 6] - soup[k], wy = soup[k + 7] - soup[k + 1], wz = soup[k + 8] - soup[k + 2]; return 0.5 * Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx); };
+  const stack: number[] = [];
+  for (let t0 = 0; t0 < n; t0++) {
+    if (comp[t0] >= 0) continue;
+    const tris: number[] = [], slot = orig[t0]; let a = 0; comp[t0] = t0; stack.push(t0);
+    while (stack.length) { const t = stack.pop()!; tris.push(t); a += area(t); for (let e = 0; e < 3; e++) { const o = nb[t * 3 + e]; if (o >= 0 && comp[o] < 0 && orig[o] === slot) { comp[o] = t0; stack.push(o); } } }
+    if (a >= minArea) continue;
+    const votes = new Map<number, number>();
+    for (const t of tris) for (let e = 0; e < 3; e++) { const o = nb[t * 3 + e]; if (o >= 0 && orig[o] !== slot) votes.set(orig[o], (votes.get(orig[o]) ?? 0) + 1); }
+    let best = slot, bv = 0; for (const [sl, v] of votes) if (v > bv) { bv = v; best = sl; }
+    if (best !== slot) for (const t of tris) out[t] = best;
+  }
 }

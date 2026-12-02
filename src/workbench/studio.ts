@@ -144,7 +144,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   S.activeZone = S.zones[0]?.id ?? null;
   // Modeller paint tool (Bambu Studio style): tool type and its settings
   type PaintTool = 'circle' | 'sphere' | 'point' | 'height' | 'fill';
-  let brushSlot = 2, paintTool: PaintTool = 'circle', fillMode: 'edge' | 'same' = 'edge', fillAngle = 30, heightRange = 2, sectionV = 0;
+  let brushSlot = 2, paintDir: 'free' | 'col' | 'ring' = 'free', paintTool: PaintTool = 'circle', fillMode: 'edge' | 'same' = 'edge', fillAngle = 30, heightRange = 2, sectionV = 0;
   const POINT_R = 0.4, brushRadius = () => (paintTool === 'point' ? POINT_R : S.brushR);
   let result: GenResult | null = null, sim: PrintSim | null = null, stale = true, showModel = true, showToolpath = false;
   const brushOf = (id: string): MotionBrush | undefined => PRESETS.find((b) => b.id === id);
@@ -1212,11 +1212,20 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
           const r = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(get()), 'aria-label': label, title: label }) as HTMLInputElement, l = h('span', { class: 'mxs-tlbl' }, `${r.value}${unit}`);
           r.oninput = () => { set(+r.value); l.textContent = `${r.value}${unit}`; }; toolBar.append(h('span', { class: 'mxs-tsep' }), h('span', { class: 'mxs-tlbl' }, shortLabel), r, l);
         };
-        if (paintTool === 'circle' || paintTool === 'sphere') slider('Pen size (mm)', 1, 40, 0.5, () => S.brushR, (v) => (S.brushR = v), ' mm', 'Size');
+        if (paintTool === 'circle' || paintTool === 'sphere') {
+          slider('Pen size (mm)', 1, 40, 0.5, () => S.brushR, (v) => (S.brushR = v), ' mm', 'Size');
+          for (const [id, label, tip] of [['free', 'Free', 'Round dabs'], ['col', 'Vertical', 'Each dab becomes a stripe the full height of the piece'], ['ring', 'Horizontal', 'Each dab becomes a band all the way round']] as const) { const bt = h('button', { class: `mxs-btn mxs-sm${paintDir === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintDir === id) }, label); bt.onclick = () => { paintDir = id; renderTools(); }; toolBar.append(bt); }
+        }
         if (paintTool === 'height') slider('Height range (mm)', 0.5, Math.max(2, Math.round(S.design.height)), 0.5, () => heightRange, (v) => (heightRange = v), ' mm', 'Range');
         if (paintTool === 'fill') {
           for (const [id, label, tip] of [['edge', 'Edge detection', 'Stops at edges sharper than the angle'], ['same', 'Connected same colour', 'Spreads over every connected surface that has the same colour']] as const) { const bt = h('button', { class: `mxs-btn mxs-sm${fillMode === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(fillMode === id) }, label); bt.onclick = () => { fillMode = id; renderTools(); }; toolBar.append(bt); }
           if (fillMode === 'edge') slider('Fill stops at edges sharper than (degrees)', 5, 90, 1, () => fillAngle, (v) => (fillAngle = v), '°', 'Edge');
+        }
+        {   // gap fill: small patches of one colour take the colour around them (applied to the whole piece, on release)
+          const P2 = (S.design.paint ??= defaultPaint()), gl = h('span', { class: 'mxs-tlbl' }, `${P2.gapArea ?? 0} mm²`);
+          const gr = h('input', { type: 'range', min: '0', max: '60', step: '1', value: String(P2.gapArea ?? 0), 'aria-label': 'Gap fill: patches smaller than this take the surrounding colour', title: 'Gap fill: patches smaller than this (mm²) take the surrounding colour. 0 = off' }) as HTMLInputElement;
+          gr.oninput = () => { gl.textContent = `${gr.value} mm²`; }; gr.onchange = () => { P2.gapArea = +gr.value || undefined; colourFmt(); changed(true); renderPanel(); };
+          toolBar.append(h('span', { class: 'mxs-tsep' }), h('span', { class: 'mxs-tlbl' }, 'Gap fill'), gr, gl);
         }
         slider('Section view: cut the near part away to paint the inside', 0, 1, 0.01, () => sectionV, (v) => { sectionV = v; view.setSection(v); }, '', 'Section');
       }
@@ -1282,11 +1291,11 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
     const P = S.design.paint!, [x, y, z] = hit.p, r = brushRadius();
     if (mStroke.stroke.p.length && Math.hypot(x - mStroke.last[0], y - mStroke.last[1], z - mStroke.last[2]) < Math.max(0.6, r * 0.3)) return;
-    if (mStroke.stroke.part !== hit.part && mStroke.stroke.p.length) { mStroke.region.strokes!.push(mStroke.stroke = { r, part: hit.part, p: [], s: mStroke.stroke.s }); }
+    if (mStroke.stroke.part !== hit.part && mStroke.stroke.p.length) { mStroke.region.strokes!.push(mStroke.stroke = { r, part: hit.part, p: [], s: mStroke.stroke.s, v: mStroke.stroke.v }); }
     else if (!mStroke.stroke.p.length) mStroke.stroke.part = hit.part;
     const q = (v: number) => Math.round(v * 100) / 100;
     mStroke.stroke.p.push(q(x), q(y), q(z), q(hit.n[0]), q(hit.n[1]), q(hit.n[2])); mStroke.last = [x, y, z];
-    view.dab(hit, r, P.palette[mStroke.region.slot - 1] ?? P.palette[0], !!mStroke.stroke.s);
+    view.dab(hit, r, P.palette[mStroke.region.slot - 1] ?? P.palette[0], !!mStroke.stroke.s, mStroke.stroke.v);
   };
   view.canvas.addEventListener('pointerdown', (e) => {
     if (!brushOn() || e.button !== 0 || !e.isPrimary) return;
@@ -1308,7 +1317,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     }
     let region = P.regions[P.regions.length - 1];
     if (!region || region.kind !== 'brush' || region.slot !== brushSlot || !region.on) { region = { ...newRegion('brush', S.design, brushSlot) }; P.regions.push(region); }
-    const stroke: BrushStroke = { r: brushRadius(), part: 'piece', p: [], ...(paintTool === 'sphere' ? { s: true } : {}) };
+    const stroke: BrushStroke = { r: brushRadius(), part: 'piece', p: [], ...(paintTool === 'sphere' ? { s: true } : {}), ...(paintDir !== 'free' ? { v: paintDir } : {}) };
     region.strokes!.push(stroke);
     mStroke = { region, stroke, last: [0, 0, 0] };
     view.canvas.setPointerCapture(e.pointerId); mDab(e);

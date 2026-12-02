@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultDesign } from '../../src/workbench/design';
 import { defaultPaint, newRegion, triangleSlots } from '../../src/workbench/paint';
+import { exportSolids } from '../../src/workbench/meshbuild';
 
 // a 10 mm cube whose top face is split in 2 triangles; the other 5 faces are 10 triangles
 const cube = (): Float32Array => {
@@ -43,5 +44,27 @@ describe('bucket fill', () => {
   it('sphere brush also takes surfaces that face away; the circle brush only those facing the click', () => {
     const d = defaultDesign('vase'), mk = (s: boolean) => { const r = newRegion('brush', d, 2); r.strokes = [{ r: 8, part: 'piece', p: [5, 5, 10, 0, 0, 1], ...(s ? { s: true } : {}) }]; return [...paint(r)].filter((v) => v === 2).length; };
     expect(mk(false)).toBe(2); expect(mk(true)).toBeGreaterThan(2);
+  });
+  // a real vase wall: the quick mesh of the default design
+  const vase = () => { const d = defaultDesign('vase'), soup = exportSolids(d, 'all', 'quick')[0].soup, n = soup.length / 9, rg = [{ part: 'piece', from: 0, to: n, ox: 0, oy: 0 }];
+    let best = 0, bd = 1e9; const cen = (t: number) => [0, 1, 2].map((a) => (soup[t * 9 + a] + soup[t * 9 + 3 + a] + soup[t * 9 + 6 + a]) / 3);
+    for (let t = 0; t < n; t++) { const [x, y, z] = cen(t), dd = Math.hypot(y, z - 50) + (x > 0 ? 0 : 1e6); if (dd < bd) { bd = dd; best = t; } }
+    const [x, y, z] = cen(best); return { d, soup, n, rg, cen, seed: [x, y, z, 1, 0, 0] as number[] }; };
+  const stroke = (v: ReturnType<typeof vase>, extra: object) => { const r = newRegion('brush', v.d, 2); r.strokes = [{ r: 3, part: 'piece', p: v.seed, ...extra }]; v.d.paint = { ...defaultPaint(), regions: [r] }; return triangleSlots(v.d, v.soup, v.rg); };
+  it('vertical brush: a stripe the full height, only on the clicked side', () => {
+    const v = vase(), s = stroke(v, { v: 'col' }), zs: number[] = [];
+    for (let t = 0; t < v.n; t++) if (s[t] === 2) { const [x, y, z] = v.cen(t); zs.push(z); expect(x).toBeGreaterThan(0); expect(Math.abs(y)).toBeLessThan(6); }
+    expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(v.d.height * 0.85);
+  });
+  it('horizontal brush: a band all the way round at the click height, only on the clicked side of the wall', () => {
+    const v = vase(), s = stroke(v, { v: 'ring' }), ang: number[] = [];
+    for (let t = 0; t < v.n; t++) if (s[t] === 2) { const [x, y, z] = v.cen(t); expect(Math.abs(z - 50)).toBeLessThan(6); ang.push(Math.atan2(y, x)); }
+    expect(Math.max(...ang) - Math.min(...ang)).toBeGreaterThan(5.5);   // nearly a full turn (radians)
+    expect(ang.length).toBeLessThan(v.n * 0.2);
+  });
+  it('gap fill: a small dab disappears into the colour around it, a big patch stays', () => {
+    const v = vase(); expect([...stroke(v, {})].some((x) => x === 2)).toBe(true);
+    v.d.paint!.gapArea = 400; expect([...triangleSlots(v.d, v.soup, v.rg)].some((x) => x === 2)).toBe(false);   // a 3 mm dab is ~30 mm²
+    v.d.paint!.gapArea = 1; expect([...triangleSlots(v.d, v.soup, v.rg)].some((x) => x === 2)).toBe(true);
   });
 });

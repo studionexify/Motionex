@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
+import { arcDist } from './paint';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
 import type { ExportDetail } from '../cad/coasterMesh';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
@@ -476,7 +477,7 @@ export class StudioView {
     return { p: [hit.point.x - ox, hit.point.y - oy, hit.point.z], n: [nx, ny, nz], part: r?.part ?? (this.design && isStandPart(this.design) ? 'stand' : 'piece'), ox, oy };
   }
   /** Show a brush dab straight away: the triangles within r mm of the point that face the same way take the colour. */
-  dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number }, r: number, colour: string, sphere = false) {
+  dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number }, r: number, colour: string, sphere = false, dir?: 'col' | 'ring') {
     const m = this.built, mesh = this.mesh; if (!m || !mesh) return;
     const P = m.position, C = 2, key = (x: number, y: number, z: number) => ((Math.floor(x / C) + 512) * 1024 + (Math.floor(y / C) + 512)) * 1024 + (Math.floor(z / C) + 512);
     if (this.triGridFor !== m || !this.triGrid) {
@@ -487,6 +488,18 @@ export class StudioView {
     const grid = this.triGrid!;
     const col = new THREE.Color(colour), attr = mesh.geometry.getAttribute('color') as THREE.BufferAttribute, c = attr.array as Float32Array;
     const wx0 = hit.p[0] + hit.ox, wy0 = hit.p[1] + hit.oy, wz0 = hit.p[2], reach = Math.ceil(r / C), rr = r * r;
+    if (dir) {   // vertical stripe / horizontal band: scan every triangle (cheap at preview resolution)
+      const nr0 = (hit.n[0] * hit.p[0] + hit.n[1] * hit.p[1]) / (Math.hypot(hit.p[0], hit.p[1]) || 1);
+      for (let t = 0; t < P.length / 9; t++) {
+        const k = t * 9, cx = (P[k] + P[k + 3] + P[k + 6]) / 3, cy = (P[k + 1] + P[k + 4] + P[k + 7]) / 3, cz = (P[k + 2] + P[k + 5] + P[k + 8]) / 3;
+        const ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
+        const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
+        if (dir === 'col') { if (arcDist(cx - hit.ox, cy - hit.oy, hit.p[0], hit.p[1]) > r || (nx * hit.n[0] + ny * hit.n[1] + nz * hit.n[2]) / l < 0.3) continue; }
+        else { const px = cx - hit.ox, py = cy - hit.oy, nr = (nx * px + ny * py) / l / (Math.hypot(px, py) || 1); if (Math.abs(cz - wz0) > r || Math.abs(nr) < 0.15 || nr * nr0 <= 0) continue; }
+        for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col.r; c[o + 1] = col.g; c[o + 2] = col.b; }
+      }
+      attr.needsUpdate = true; this.draw(); return;
+    }
     for (let ix = Math.floor(wx0 / C) - reach; ix <= Math.floor(wx0 / C) + reach; ix++) for (let iy = Math.floor(wy0 / C) - reach; iy <= Math.floor(wy0 / C) + reach; iy++) for (let iz = Math.floor(wz0 / C) - reach; iz <= Math.floor(wz0 / C) + reach; iz++) {
       const list: number[] | undefined = grid.get(((ix + 512) * 1024 + (iy + 512)) * 1024 + (iz + 512)); if (!list) continue;
       for (const t of list) {
