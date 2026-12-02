@@ -18,6 +18,7 @@ import { compensate, physicsFor, simulate, type Physics, type PrintSim } from '.
 import { BUILDS, bulbsFor, defaultFitting, fitOpening, fittingOf, fittingWarnings, holeDia, isLamp, isStandPart, requiredFlip, SEATS, SEAT_HOLDERS, seatNeed, seatOf, minInner, type SeatKind, type StandKind } from './fitting';
 import { applyStand, BALLAST_DEPTH, BALLAST_FILL, buildStand, partSize, STANDS } from './stand';
 import { holderById } from '../plugins/lumonex/catalog';
+import { exportName } from './naming';
 import { FORMATS, type ModelFormat } from '../io/modelexport';
 import type { ExportScope } from './meshbuild';
 import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, type PaintFace, type PaintKind, type PaintRegion } from './paint';
@@ -568,7 +569,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       .finally(() => { exportB.disabled = false; setTimeout(() => { exportB.textContent = ''; exportB.append(icon('export'), label ?? 'Download'); }, 1500); });
   };
   topExport.onclick = () => { if (M) { openExport(); return; } S.rail = 'studio'; renderAll(); right.scrollTo?.({ top: right.scrollHeight, behavior: 'smooth' }); exportB.focus(); };
-  const fileBase = () => slug(S.design.name) + (isStandPart(S.design) ? '-stand' : '');
+  const fileBase = () => (M ? exportName(S.design, S.design.family === 'coaster' ? S.scope : 'all') : slug(S.design.name) + (isStandPart(S.design) ? '-stand' : ''));
   nameIn.oninput = () => { S.design.name = nameIn.value || 'Untitled piece'; persist(); };
   const onKey = (e: KeyboardEvent) => {
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
