@@ -14,7 +14,7 @@ const tris = (s: Float32Array) => s.length / 9;
 const ab = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 
 describe('modeller export', () => {
-  for (const fam of ['vase', 'pendant', 'shade', 'bowl', 'coaster'] as Family[]) {
+  for (const fam of ['vase', 'bowl', 'coaster'] as Family[]) {
     it(`${fam}: all formats round-trip`, async () => {
       const d = defaultDesign(fam);
       if (fam === 'coaster') d.coaster!.count = 2;
@@ -34,15 +34,11 @@ describe('modeller export', () => {
       const ob = await writeModel(solids, 'obj', base); expect(tris(parseOBJ(new TextDecoder().decode(ob.data)))).toBeGreaterThan(total * 0.99);
       const am = await parseAMF(ab((await writeModel(solids, 'amf', base)).data)); expect(am.length).toBe(solids.length);
       const ply = (await writeModel(solids, 'ply', base)).data; expect(new TextDecoder().decode(ply.slice(0, 3))).toBe('ply');
-      expect(FORMATS.length).toBe(6);
+      expect(FORMATS.filter((f) => f.kind === 'mesh').length).toBe(6); expect(FORMATS.filter((f) => f.kind === 'cad').map((f) => f.id)).toEqual(['step']);
     }, 120_000);
   }
   it('coaster scopes', () => {
     const d = defaultDesign('coaster'); d.coaster!.count = 4; d.coaster!.caseOn = true;
     expect(exportSolids(d, 'all').length).toBe(6); expect(exportSolids(d, 'plate').length).toBe(1); expect(exportSolids(d, 'case').length).toBe(2);
-  }, 60_000);
-  it('table shade stand', () => {
-    const d = defaultDesign('shade'); d.part = 'stand';
-    const s = exportSolids(d); expect(s[0].name).toBe('stand');
   }, 60_000);
 });

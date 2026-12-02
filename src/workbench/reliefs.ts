@@ -14,6 +14,8 @@ let EDGE = 0.15;
 export const setEdge = (e: number) => { EDGE = Math.min(1, Math.max(0, e)); };
 /** Step from 0 to 1 centred between a and b; its width shrinks with EDGE so shapes keep exact positions but crisp sides. */
 const ss = (a: number, b: number, x: number) => { const m = (a + b) / 2, hw = Math.max(0.004, Math.abs(b - a) / 2 * EDGE * 2) * Math.sign(b - a || 1); const t = cl((x - (m - hw)) / (2 * hw)); return t * t * (3 - 2 * t); };
+/** Smooth ramp 0 → 1 between a and b (a wide, gentle step: for smooth surfaces). */
+const sm = (a: number, b: number, x: number) => { const t = cl((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const tri = (x: number) => 1 - Math.abs(2 * fr(x) - 1);            // 0..1..0
 /** Narrowest printable line, in pattern-cell units (set per piece: about 1 mm on the real surface). */
 let MINW = 0;
@@ -194,6 +196,67 @@ export const PATTERNS: Pattern[] = [
     ['denimtwill', 'Twill', 30, 0.5, (u, v) => line(fr(u + v) - 0.5, 0.5)],
     ['lace', 'Lace', 10, 1, (u, v) => { const [x, y] = local(u, v); const r = circ(x, y), a = Math.atan2(y, x); return Math.max(line(r - 0.3 - 0.05 * Math.cos(a * 8), 0.05), line(Math.max(Math.abs(x), Math.abs(y)) - 0.5, 0.05), r < 0.08 ? 1 : 0); }],
     ['smocking', 'Smocking', 14, 1.2, (u, v) => { const x = fr(u + v * 0.5), y = fr(u - v * 0.5); return Math.sqrt(cl(1 - Math.min(circ(x - 0.5, y - 0.5) * 2.2, 1))); }],
+  ]),
+  ...P('Geometric', [
+    ['concsq', 'Nested squares', 10, 1, (u, v) => { const [x, y] = local(u, v); return line(fr(Math.max(Math.abs(x), Math.abs(y)) * 3) - 0.5, 0.3); }],
+    ['concdia', 'Nested diamonds', 10, 1, (u, v) => { const [x, y] = local(u, v); return line(fr((Math.abs(x) + Math.abs(y)) * 2.5) - 0.5, 0.3); }],
+    ['concirc', 'Nested circles', 10, 1, (u, v) => { const [x, y] = local(u, v); return line(fr(circ(x, y) * 4) - 0.5, 0.3); }],
+    ['ringdots', 'Ring and dot', 12, 1, (u, v) => { const [x, y] = local(u, v); const r = circ(x, y); return Math.max(line(r - 0.38, 0.08), 1 - ss(0.1, 0.16, r)); }],
+    ['dotgrid', 'Dot grid', 14, 1, (u, v) => { const [x, y] = local(u, v); return 1 - ss(0.18, 0.26, circ(x, y)); }],
+    ['ringsq', 'Ring in square', 10, 1, (u, v) => { const [x, y] = local(u, v); return Math.max(line(circ(x, y) - 0.34, 0.08), line(Math.max(Math.abs(x), Math.abs(y)) - 0.46, 0.06)); }],
+    ['trigrid', 'Triangle grid', 12, 1, (u, v) => { const r3 = Math.sqrt(3); return Math.max(line(fr(v * 2 / r3 + 0.5) - 0.5, 0.09), line(fr(u - v / r3 + 0.5) - 0.5, 0.09), line(fr(u + v / r3 + 0.5) - 0.5, 0.09)); }],
+    ['trifill', 'Triangle tiles', 14, 1, (u, v) => { const r3 = Math.sqrt(3); return (((Math.floor(v * 2 / r3) + Math.floor(u - v / r3) + Math.floor(u + v / r3)) % 2) + 2) % 2 ? 1 : 0.1; }],
+    ['diamondcheck', 'Diamond checks', 14, 1, (u, v) => ((((Math.floor(u + v) + Math.floor(u - v)) % 2) + 2) % 2 ? 1 : 0.1)],
+    ['cubes', 'Tumbling blocks', 12, 1, (u, v) => { const h = hex(u, v); const a = (Math.atan2(h.dy, h.dx) - Math.PI / 2 + 4 * Math.PI) % (2 * Math.PI); return [1, 0.55, 0.1][Math.floor(a / (2 * Math.PI / 3)) % 3]; }],
+    ['dotshex', 'Hex-packed dots', 14, 1, (u, v) => { const h = hex(u, v); return 1 - ss(0.2, 0.28, Math.hypot(h.dx, h.dy)); }],
+    ['ringhex', 'Hex-packed rings', 12, 1, (u, v) => { const h = hex(u, v); return line(Math.hypot(h.dx, h.dy) - 0.36, 0.1); }],
+    ['hexring', 'Nested hexagons', 10, 1, (u, v) => { const h = hex(u, v); return line(fr(h.hd * 5) - 0.5, 0.4); }],
+    ['truchet', 'Truchet arcs', 12, 1, (u, v, s) => { const x0 = fr(u), y = fr(v), x = hash2(Math.floor(u), Math.floor(v), s) > 0.5 ? 1 - x0 : x0; return line(Math.min(Math.abs(Math.hypot(x, y) - 0.5), Math.abs(Math.hypot(1 - x, 1 - y) - 0.5)), 0.16); }],
+    ['truchetdiag', 'Truchet diagonals', 12, 1, (u, v, s) => { const x0 = fr(u), y = fr(v), x = hash2(Math.floor(u), Math.floor(v), s) > 0.5 ? 1 - x0 : x0; return line(Math.abs(x - y) / Math.SQRT2, 0.14); }],
+    ['plus', 'Plus signs', 14, 1, (u, v) => { const [x, y] = local(u, v); const a = Math.abs(x), b = Math.abs(y); return 1 - ss(-0.02, 0.02, Math.min(Math.max(a - 0.3, b - 0.09), Math.max(b - 0.3, a - 0.09))); }],
+    ['star8', 'Eight-point stars', 10, 1, (u, v) => { const [x, y] = local(u, v); const a = Math.abs(x), b = Math.abs(y); return 1 - ss(-0.03, 0.03, Math.min(Math.max(a, b) / 0.3, (a + b) / 0.42) - 1); }],
+    ['rosette', 'Six-lobe rosettes', 10, 1, (u, v) => { const [x, y] = local(u, v); const R = 0.44 * (0.45 + 0.55 * Math.abs(Math.cos(3 * Math.atan2(y, x)))); return 1 - ss(-0.02, 0.02, circ(x, y) - R); }],
+    ['geosun', 'Sunbursts', 10, 1, (u, v) => { const [x, y] = local(u, v); return Math.max(line(radial(x, y, 6), 0.1) * (circ(x, y) < 0.46 ? 1 : 0), 1 - ss(0.07, 0.12, circ(x, y))); }],
+    ['wavelines', 'Sine lines', 12, 1, (u, v) => line(fr(v + 0.18 * Math.sin(TAU * u)) - 0.5, 0.3)],
+    ['diaglines', 'Diagonal stripes', 12, 1, (u, v) => line(fr(u + v) - 0.5, 0.35)],
+    ['dialattice', 'Diagonal lattice', 12, 1, (u, v) => Math.max(line(fr(u + v) - 0.5, 0.12), line(fr(u - v) - 0.5, 0.12))],
+    ['basketweave', 'Basket weave', 8, 1, (u, v) => { const x = fr(u), y = fr(v), q = (Math.floor(u) + Math.floor(v)) % 2 === 0 ? y : x, b = fr(q * 3); return ss(0.1, 0.14, b) * (1 - ss(0.86, 0.9, b)); }],
+    ['eggcrate', 'Egg crate', 10, 1.2, (u, v) => 0.5 + 0.25 * Math.cos(TAU * u) + 0.25 * Math.cos(TAU * v), true],
+    ['saddles', 'Saddle grid', 10, 1.2, (u, v) => 0.5 + 0.5 * Math.sin(TAU * u) * Math.sin(TAU * v), true],
+    ['ripple', 'Ripples', 8, 1.2, (u, v) => { const [x, y] = local(u, v); return 0.5 + 0.5 * Math.cos(TAU * 2.5 * circ(x, y)); }, true],
+    ['diagwaves', 'Diagonal waves', 12, 1.2, (u, v) => 0.5 + 0.5 * Math.sin(TAU * (u + v)), true],
+    ['serpent', 'Serpentine waves', 12, 1.2, (u, v) => 0.5 + 0.5 * Math.sin(TAU * (u + 0.3 * Math.sin(TAU * v))), true],
+    ['interference', 'Hex interference', 10, 1.2, (u, v) => { const r3 = Math.sqrt(3); return (Math.cos(TAU * u) + Math.cos(TAU * (-u / 2 + v * r3 / 2)) + Math.cos(TAU * (-u / 2 - v * r3 / 2)) + 1.5) / 4.5; }, true],
+  ]),
+  ...P('Mathematical', [
+    // smooth surfaces from formulas: each is a fitted B-spline surface in the CAD kernel (no random parts, every repeat identical)
+    ['gyroid', 'Gyroid slice', 8, 1.2, (u, v) => { const a = TAU * u, b = TAU * v, c = 1.1; return (Math.sin(a) * Math.cos(b) + Math.sin(b) * Math.cos(c) + Math.sin(c) * Math.cos(a) + 1.5) / 3; }, true],
+    ['chladni25', 'Chladni plate 2:5', 4, 1.2, (u, v) => { const x = Math.abs(2 * fr(u) - 1), y = Math.abs(2 * fr(v) - 1); return (Math.cos(2 * Math.PI * x) * Math.cos(5 * Math.PI * y) - Math.cos(5 * Math.PI * x) * Math.cos(2 * Math.PI * y) + 2) / 4; }, true],
+    ['chladni34', 'Chladni plate 3:4', 4, 1.2, (u, v) => { const x = Math.abs(2 * fr(u) - 1), y = Math.abs(2 * fr(v) - 1); return (Math.cos(3 * Math.PI * x) * Math.cos(4 * Math.PI * y) - Math.cos(4 * Math.PI * x) * Math.cos(3 * Math.PI * y) + 2) / 4; }, true],
+    ['quasi5', 'Five-fold quasicrystal', 5, 1.2, (u, v) => { let s = 0; for (let k = 0; k < 5; k++) s += Math.cos(TAU * (u * Math.cos(TAU * k / 5) + v * Math.sin(TAU * k / 5))); return cl(0.5 + s / 6); }, true],
+    ['quasi7', 'Seven-fold quasicrystal', 5, 1.2, (u, v) => { let s = 0; for (let k = 0; k < 7; k++) s += Math.cos(TAU * (u * Math.cos(TAU * k / 7) + v * Math.sin(TAU * k / 7))); return cl(0.5 + s / 8); }, true],
+    ['quasi8', 'Eight-fold quasicrystal', 5, 1.2, (u, v) => { let s = 0; for (let k = 0; k < 4; k++) s += Math.cos(TAU * (u * Math.cos(Math.PI * k / 4) + v * Math.sin(Math.PI * k / 4))); return cl(0.5 + s / 5); }, true],
+    ['quasi12', 'Twelve-fold quasicrystal', 5, 1.2, (u, v) => { let s = 0; for (let k = 0; k < 6; k++) s += Math.cos(TAU * (u * Math.cos(Math.PI * k / 6) + v * Math.sin(Math.PI * k / 6))); return cl(0.5 + s / 7); }, true],
+    ['spiral3', 'Three-arm spirals', 6, 1.2, (u, v) => { const [x, y] = local(u, v), r = circ(x, y), e = 1 - sm(0.3, 0.5, r); return 0.5 + 0.5 * Math.cos(3 * Math.atan2(y, x) + TAU * 2.2 * r) * e; }, true],
+    ['archspiral', 'Archimedes spirals', 6, 1.2, (u, v) => { const [x, y] = local(u, v), r = circ(x, y), e = 1 - sm(0.3, 0.5, r); return 0.5 + 0.5 * Math.cos(TAU * 2.5 * r - Math.atan2(y, x)) * e; }, true],
+    ['rose4', 'Four-petal roses', 6, 1.2, (u, v) => { const [x, y] = local(u, v), r = circ(x, y), R = 0.42 * Math.abs(Math.cos(2 * Math.atan2(y, x))); return 1 - (r > R ? sm(0, 0.08, r - R) : 0); }, true],
+    ['rose6', 'Six-petal roses', 6, 1.2, (u, v) => { const [x, y] = local(u, v), r = circ(x, y), R = 0.44 * Math.abs(Math.cos(3 * Math.atan2(y, x))); return 1 - (r > R ? sm(0, 0.08, r - R) : 0); }, true],
+    ['cassini', 'Cassini ovals', 5, 1.2, (u, v) => { const [x, y] = local(u, v), a = 0.28, p = Math.sqrt(((x - a) ** 2 + y * y) * ((x + a) ** 2 + y * y)), e = 1 - sm(0.32, 0.5, circ(x, y)); return 0.5 + 0.5 * Math.cos(TAU * 4 * p) * e; }, true],
+    ['squircle', 'Squircle domes', 8, 1.2, (u, v) => { const [x, y] = local(u, v); return Math.pow(cl(1 - (x ** 4 + y ** 4) / 0.42 ** 4), 1.5); }, true],
+    ['astroid', 'Astroid domes', 8, 1.2, (u, v) => { const [x, y] = local(u, v); return Math.pow(cl(1 - (Math.abs(x) ** 0.7 + Math.abs(y) ** 0.7) / 0.44 ** 0.7), 1.5); }, true],
+    ['gaussdots', 'Gaussian hills', 10, 1.2, (u, v) => { const h = hex(u, v); return Math.exp(-(h.dx * h.dx + h.dy * h.dy) / 0.03); }, true],
+    ['bessel', 'Wave rings', 6, 1.2, (u, v) => { const [x, y] = local(u, v), r = circ(x, y), e = 1 - sm(0.3, 0.5, r); return 0.5 + 0.5 * Math.cos(TAU * 3 * r) * e; }, true],
+    ['monkey', 'Monkey saddles', 6, 1.2, (u, v) => { const [x, y] = local(u, v), e = Math.exp(-8 * (x * x + y * y)); return cl(0.5 + 9 * (x ** 3 - 3 * x * y * y) * e); }, true],
+    ['drum2', 'Drum mode (2 nodes)', 6, 1.2, (u, v) => { const [x, y] = local(u, v), e = Math.exp(-9 * (x * x + y * y)); return cl(0.5 + 4.5 * (x * x - y * y) * e * 2); }, true],
+    ['plasma', 'Plasma waves', 8, 1.2, (u, v) => (Math.sin(TAU * u) + Math.sin(TAU * v) + Math.sin(TAU * (u + v)) + 3) / 6, true],
+    ['cycloid', 'Cycloid ridges', 10, 1.2, (u, v) => 0.5 + 0.5 * Math.cos(TAU * (v + 0.3 * Math.abs(Math.sin(Math.PI * u)))), true],
+    ['fourier', 'Fourier terraces', 8, 1.2, (u, v) => { let a = 0, b = 0; for (const k of [1, 3, 5]) { a += Math.sin(k * TAU * u) / k; b += Math.sin(k * TAU * v) / k; } return cl(0.5 + (a + b) / 3.2); }, true],
+    ['donuts', 'Donuts', 8, 1.2, (u, v) => { const [x, y] = local(u, v), q = ((circ(x, y) - 0.27) / 0.17) ** 2; return Math.pow(cl(1 - q), 0.8); }, true],
+    ['dishes', 'Parabolic dishes', 8, 1.2, (u, v) => { const [x, y] = local(u, v); return cl((x * x + y * y) / 0.2); }, true],
+    ['hyperbola', 'Hyperbolic contours', 6, 1.2, (u, v) => { const [x, y] = local(u, v); return 0.5 + 0.5 * Math.cos(TAU * 6 * x * y); }, true],
+    ['domegrid', 'Dome grid', 8, 1.2, (u, v) => Math.abs(Math.sin(Math.PI * u) * Math.sin(Math.PI * v)), true],
+    ['beats', 'Beat waves', 6, 1.2, (u, v) => 0.5 + 0.25 * (Math.cos(TAU * u) + Math.cos(TAU * (u * Math.cos(0.45) + v * Math.sin(0.45)) * 1.15)), true],
+    ['lissajous', 'Lissajous lattice', 8, 1.2, (u, v) => 0.5 + 0.5 * Math.sin(TAU * u) * Math.cos(TAU * v) * Math.cos(TAU * (u + v)), true],
   ]),
 ];
 

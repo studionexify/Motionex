@@ -4,6 +4,7 @@
 //  · middle drag — pan (the point under the mouse stays under the mouse)
 //  · right drag  — pan
 //  · wheel       — zoom towards the mouse in fixed steps
+//  · touch / pen — one finger or the pen turns; two fingers pinch to zoom and drag to pan
 //  · double-click middle / Home on the cube — back to the standard view
 // Plus a view cube (bottom right) that turns with the camera; click a face to look from that side.
 import * as THREE from 'three';
@@ -26,6 +27,8 @@ export class SlicerCamera {
     el0.addEventListener('pointerdown', this.down);
     window.addEventListener('pointermove', this.move);
     window.addEventListener('pointerup', this.up);
+    window.addEventListener('pointercancel', this.up);
+    el0.style.touchAction = 'none';                                  // fingers and pens drive the camera, the page must not scroll or zoom
     el0.addEventListener('wheel', this.wheel, { passive: false });
     el0.addEventListener('contextmenu', (e) => e.preventDefault());
     el0.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
@@ -35,6 +38,7 @@ export class SlicerCamera {
     this.el0.removeEventListener('pointerdown', this.down);
     window.removeEventListener('pointermove', this.move);
     window.removeEventListener('pointerup', this.up);
+    window.removeEventListener('pointercancel', this.up);
     this.el0.removeEventListener('wheel', this.wheel);
   }
   /** Place the camera from target / distance / azimuth / elevation. Up is always world Z: no roll. */
@@ -62,7 +66,16 @@ export class SlicerCamera {
     this.anim = requestAnimationFrame(step);
   }
 
+  /** True while two fingers are on the canvas: tools must not draw during a pinch. */
+  gesture = false;
+  private ptrs = new Map<number, { x: number; y: number }>();
+  private pinch: { d: number; x: number; y: number } | null = null;
   private down = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.ptrs.size === 2) { e.preventDefault(); this.startPinch(); return; }
+      if (this.ptrs.size > 2) return;
+    }
     let mode: 'rotate' | 'pan' | null = null;
     if (e.button === 0) mode = this.toolMode ? null : 'rotate';
     else if (e.button === 1) mode = 'pan';
@@ -72,36 +85,62 @@ export class SlicerCamera {
     cancelAnimationFrame(this.anim);
     this.drag = { mode, x: e.clientX, y: e.clientY };
   };
+  private startPinch() {
+    const [a, b] = [...this.ptrs.values()];
+    cancelAnimationFrame(this.anim);
+    this.drag = null; this.gesture = true;
+    this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
   private move = (e: PointerEvent) => {
+    if (this.ptrs.has(e.pointerId)) {
+      this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pinch && this.ptrs.size >= 2) {
+        const [a, b] = [...this.ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1, x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+        this.panBy(x - this.pinch.x, y - this.pinch.y);
+        this.zoomAt(this.pinch.d / d, x, y);                      // fingers apart = closer
+        this.pinch = { d, x, y };
+        this.apply();
+        return;
+      }
+    }
     const d = this.drag; if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y; d.x = e.clientX; d.y = e.clientY;
     if (d.mode === 'rotate') {
       this.az -= dx * PER_PX;                                            // piece follows the mouse sideways
       this.el = Math.max(-EL_MAX, Math.min(EL_MAX, this.el + dy * PER_PX)); // drag down: see more of the top
-    } else {
-      const h = this.el0.clientHeight || 1;
-      const perPx = (2 * this.dist * Math.tan((this.camera.fov * DEG) / 2)) / h;
-      const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-      const upv = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
-      this.target.addScaledVector(right, -dx * perPx).addScaledVector(upv, dy * perPx);
-    }
+    } else this.panBy(dx, dy);
     this.apply();
   };
-  private up = () => { this.drag = null; };
-  private wheel = (e: WheelEvent) => {
-    e.preventDefault();
-    const notches = Math.max(-4, Math.min(4, e.deltaY / (e.deltaMode === 1 ? 3 : 100)));
-    const f = Math.pow(ZOOM_STEP, notches);                               // >1 zoom out
+  private panBy(dx: number, dy: number) {
+    const h = this.el0.clientHeight || 1;
+    const perPx = (2 * this.dist * Math.tan((this.camera.fov * DEG) / 2)) / h;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const upv = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    this.target.addScaledVector(right, -dx * perPx).addScaledVector(upv, dy * perPx);
+  }
+  private up = (e: PointerEvent) => {
+    if (this.ptrs.delete(e.pointerId)) {
+      if (this.ptrs.size < 2) { this.pinch = null; if (this.ptrs.size === 0) this.gesture = false; }
+      if (this.ptrs.size === 1 && !this.toolMode) { const [p] = [...this.ptrs.values()]; this.drag = { mode: 'rotate', x: p.x, y: p.y }; return; }   // lifting one finger of a pinch carries on as a turn
+    }
+    this.drag = null;
+  };
+  /** Zoom by factor f (>1 farther) towards the screen point: the point under the finger or cursor stays under it. */
+  private zoomAt(f: number, cx: number, cy: number) {
     const nd = Math.max(2, Math.min(8000, this.dist * f));
-    // zoom towards the mouse: move the target along with the point under the cursor
     const r = this.el0.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
     const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.camera);
     const toTarget = this.target.clone().sub(this.camera.position);
     const depth = toTarget.dot(ray.ray.direction) || this.dist;
-    const p = this.camera.position.clone().addScaledVector(ray.ray.direction, depth);   // point under the cursor at target depth
+    const p = this.camera.position.clone().addScaledVector(ray.ray.direction, depth);
     this.target.lerp(p, 1 - nd / this.dist);
     this.dist = nd;
+  }
+  private wheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const notches = Math.max(-4, Math.min(4, e.deltaY / (e.deltaMode === 1 ? 3 : 100)));
+    this.zoomAt(Math.pow(ZOOM_STEP, notches), e.clientX, e.clientY);
     this.apply();
   };
 }

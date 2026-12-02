@@ -5,9 +5,11 @@
 import { PRESETS } from '../plugins/motionex/presets';
 import type { LayerEffect, LayerMode, MotionBrush, WaveShape } from '../plugins/motionex/model';
 import { effectPhase } from '../plugins/motionex/modifier';
-import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
+import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES, NOISE_RELIEFS, warpable, OUTLINES, profileR, relief as reliefAt, RELIEFS, SECTIONS, surprise, type Design, type Family, type ProfilePoint } from './design';
 import { heightBytes, type HeightMap } from './reliefs';
-import { fileToMap, textToMap } from './relief-import';
+import { fileToMap, fileToVector, textToMap, textToVector } from './relief-import';
+import { offers, sanitizeDesign, EXACT_PATTERNS } from '../cad/allowed';
+import { patternGeo } from './patterngeo';
 import { caseHeight, COASTER_SHAPES } from './coaster';
 import { DEFAULT_SLICE, nozzleLimits, unpackSegs, wallLines, motionSamples, newZone, PRINTERS, slice, type GenResult, type MotionZone, type SliceSettings } from './generator';
 import { StudioView, type ColorBy, type PathStyle } from './viewport';
@@ -53,6 +55,8 @@ export interface StudioOptions {
   worker?: () => Worker;
   /** Build the CAD-quality mesh / STL in a Web Worker. */
   meshWorker?: () => Worker;
+  /** The CAD kernel's wasm bytes, fetched and unpacked by the page (Modeller). Absent: no kernel, coasters use the quick mesh. */
+  cadWasm?: () => Promise<ArrayBuffer | null>;
   /** Larger key/value storage for the library (IndexedDB in the web app). */
   storage?: { get<T>(k: string): Promise<T | undefined>; set(k: string, v: unknown): Promise<void> };
 }
@@ -86,6 +90,7 @@ const ICON: Record<string, string> = {
   spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6', moon: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z',
   export: 'M12 3v12M7 8l5-5 5 5M5 14v6h14v-6', printer: 'M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z', studio: 'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10',
   library: 'M4 4h5v16H4zM10 4h5v16h-5zM16 5l4 1-3 14-4-1', help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01',
+  x: 'M6 6l12 12M18 6 6 18',
   fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', design: 'M7 21c0-6 3-8 3-12s-2-5-2-6h8c0 1-2 2-2 6s3 6 3 12z', motion: 'M2 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0 2 3 2 3',
   slice: 'M4 7h16M4 12h16M4 17h16', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', reset: 'M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4v4.6h4.6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', send: 'M3 11 21 3l-8 18-2-8z', pause: 'M8 5v14M16 5v14', play: 'M7 4v16l13-8z', stop: 'M6 6h12v12H6z', check: 'm5 12 5 5 9-10',
@@ -97,6 +102,8 @@ const ICON: Record<string, string> = {
   coaster: 'M3 9c0-2 4-3.5 9-3.5S21 7 21 9v1.5c0 2-4 3.5-9 3.5S3 12.5 3 10.5zM3 13.5c0 2 4 3.5 9 3.5s9-1.5 9-3.5',
   vase: 'M8 3h8M9 3c0 3-4 5-4 10a7 7 0 0 0 14 0c0-5-4-7-4-10', pendant: 'M12 2v5M5 17a7 7 0 0 1 14 0zM10 20h4', shade: 'M7 4h10l3 11H4zM12 15v5M8 20h8', bowl: 'M3 10h18a9 7 0 0 1-18 0zM8 21h8',
 };
+/** Colours of the small canvas icons: orange in the Studio, green in the Modeller. */
+const PAL = { c: '#ef6c2a', f: 'rgba(239,108,42,0.14)', f2: 'rgba(239,108,42,0.18)' };
 const icon = (n: string, s = 15) => { const w = document.createElement('span'); w.className = 'mxs-ic'; w.innerHTML = `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[n]}"/></svg>`; return w; };
 const fmtTime = (s: number) => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`; };
 
@@ -114,6 +121,8 @@ const WAVES: [WaveShape, string][] = [['sine', 'Smooth'], ['rounded', 'Rounded']
 
 export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => void {
   const host = opts.host, canDownload = opts.download !== false, M = opts.mode === 'modeller';
+  /** The Modeller makes vases, bowls and coasters; lamps belong to the Studio. */
+  const FAMS = M ? FAMILIES.filter((f) => f.id !== 'pendant' && f.id !== 'shade') : FAMILIES;
   const KEY = M ? 'modeller.state.v1' : KEY_STUDIO, LIB = M ? 'modeller.library.v1' : LIB_STUDIO;
   const saved = ls.get<Partial<State>>(KEY, {});
   const S: State = {
@@ -123,6 +132,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     physics: { ...physicsFor(saved.slice?.printer ?? DEFAULT_SLICE.printer), ...saved.physics }, pathStyle: saved.pathStyle ?? 'ribbons', colorBy: saved.colorBy ?? 'feature', libOpen: saved.libOpen ?? {},
   };
   S.activeRule = S.rules[0]?.id ?? null;
+  if (opts.mode === 'modeller') { if (S.design.family === 'pendant' || S.design.family === 'shade') S.design = defaultDesign('vase'); sanitizeDesign(S.design); }   // a saved design may use a relief that is no longer offered
   // pieces saved before lamp fittings existed: give pendants and table shades their holder seat
   const adoptFitting = (d: Design) => { if (isLamp(d) && !d.fitting) { d.fitting = defaultFitting(d.family); fitOpening(d); } };
   adoptFitting(S.design);
@@ -142,6 +152,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const redo = () => { if (!future.length) return; past.push(JSON.stringify([S.design, S.zones, S.rules])); restore(future.pop()!); };
 
   root.classList.add('mxs'); root.innerHTML = '';
+  if (M) { root.classList.add('mxs-m'); Object.assign(PAL, { c: '#2f8a1d', f: 'rgba(120,200,50,0.22)', f2: 'rgba(120,200,50,0.26)' }); }
   if (S.theme) root.dataset.theme = S.theme;
 
   // ───────── top bar
@@ -161,6 +172,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const SCALE_KEY = 'motionex.uiScale';
   let uiScale = (() => { try { return Math.min(2.5, Math.max(0.2, +(localStorage.getItem(SCALE_KEY) ?? 1) || 1)); } catch { return 1; } })();
   const applyScale = () => { root.style.setProperty('--mxs-ui', String(uiScale)); try { localStorage.setItem(SCALE_KEY, String(uiScale)); } catch { /* blocked */ } };
+  const setScalePct = (v: number) => { uiScale = Math.min(250, Math.max(20, Math.round(v))) / 100; applyScale(); };
   const settingsB = h('button', { class: 'mxs-ib', title: 'Settings', 'aria-label': 'Settings' }, icon('gear'));
   const settingsPop = h('div', { class: 'mxs-pop mxs-settings', hidden: true });
   const renderSettings = () => {
@@ -168,22 +180,120 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const pct = Math.round(uiScale * 100);
     const r = h('input', { type: 'range', min: '20', max: '250', step: '5', value: String(pct), 'aria-label': 'Interface scale' }) as HTMLInputElement;
     const n = h('input', { type: 'number', min: '20', max: '250', step: '5', value: String(pct), 'aria-label': 'Interface scale percent' }) as HTMLInputElement;
-    const set = (v: number) => { uiScale = Math.min(250, Math.max(20, Math.round(v))) / 100; r.value = n.value = String(Math.round(uiScale * 100)); applyScale(); };
+    const set = (v: number) => { setScalePct(v); r.value = n.value = String(Math.round(uiScale * 100)); };
     r.oninput = () => set(+r.value); n.onchange = () => set(+n.value);
     const presets = h('div', { class: 'mxs-btnrow' }, ...[50, 75, 100, 125, 150, 200].map((v) => { const b = h('button', { class: `mxs-btn mxs-sm${pct === v ? ' on' : ''}` }, `${v}%`); b.onclick = () => { set(v); renderSettings(); }; return b; }));
     settingsPop.append(h('div', { class: 'mxs-pop-h' }, 'Interface scale'), h('div', { class: 'mxs-num mxs-scale' }, r, n, h('span', { class: 'mxs-unit' }, '%')), presets,
-      h('small', { class: 'mxs-muted' }, 'Scales every panel, button and text. 100% suits a 2560×1440 screen at 100% system scaling.'));
+      ...(M ? [] : [h('small', { class: 'mxs-muted' }, 'Scales every panel, button and text. 100% suits a 2560×1440 screen at 100% system scaling.')]));
   };
   settingsB.onclick = (e) => { e.stopPropagation(); settingsPop.hidden = !settingsPop.hidden; if (!settingsPop.hidden) renderSettings(); };
   const closeSettings = (e: MouseEvent) => { if (!settingsPop.hidden && !settingsPop.contains(e.target as Node) && e.target !== settingsB) settingsPop.hidden = true; };
   document.addEventListener('mousedown', closeSettings);
   applyScale();
   const topExport = h('button', { class: 'mxs-btn mxs-accent', title: 'Download the model in the chosen format' }, icon('export', 16), 'Export');
-  const top = h('header', { class: 'mxs-top' },
-    h('div', { class: 'mxs-brand' }, h('b', {}, 'Motionex'), h('small', {}, M ? 'Modeller' : 'Studio'), h('span', { class: 'mxs-popwrap' }, settingsB, settingsPop)),
-    h('div', { class: 'mxs-tgroup' }, undoB, redoB, nameIn, saveB),
-    M ? h('div', { class: 'mxs-grow' }) : steps,
-    h('div', { class: 'mxs-tgroup mxs-right' }, surpriseB, M ? null : printerBox, M ? null : sliceTopB, M ? topExport : null, themeB));
+  // ───────── Modeller chrome: menu bar on top, hover help in a status bar underneath (so nothing ever sits on the work)
+  const statusTip = h('span', { class: 'mxs-st-tip', 'aria-live': 'polite' });
+  const statusModel = h('span', { class: 'mxs-st-model' });
+  let tipBase = '', toastTimer = 0;
+  const setTip = (t: string) => { statusTip.textContent = t || tipBase; };
+  const toast = (t: string) => { clearTimeout(toastTimer); tipBase = t; statusTip.textContent = t; toastTimer = window.setTimeout(() => { tipBase = ''; statusTip.textContent = ''; }, 2800); };
+  /** The help text for an element: its own title / data-tip, or the nearest ancestor's. Titles are moved so no native tooltip ever covers anything. */
+  const tipOf = (el: Element | null): string => {
+    for (let e = el as HTMLElement | null; e && e !== root; e = e.parentElement) {
+      const t = e.getAttribute?.('title');
+      if (t) { e.dataset.tip = t; e.removeAttribute('title'); if (!e.hasAttribute('aria-label') && !e.textContent?.trim()) e.setAttribute('aria-label', t); }
+      const d = e.dataset?.tip || e.querySelector?.(':scope > .mxs-tipped')?.textContent;
+      if (d) return d;
+    }
+    return '';
+  };
+  const tipify = (el: HTMLElement) => { for (const n of el.querySelectorAll<HTMLElement>('.mxs-hint:not(.mxs-amber):not(.mxs-live), .mxs-rhint')) if (n.textContent?.trim()) n.classList.add('mxs-tipped'); };
+  const backB = h('button', { class: 'mxs-btn mxs-back', hidden: true }, icon('chev', 13), 'Back to design'); backB.onclick = () => { S.rail = 'studio'; renderAll(); };
+  const LAYOUT_KEY = 'modeller.layout.v1';
+  const layout: { strip: boolean; panel: boolean } = (() => { try { return { strip: true, panel: true, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') }; } catch { return { strip: true, panel: true }; } })();
+  const applyLayout = () => { root.classList.toggle('mxs-nostrip', !layout.strip); root.classList.toggle('mxs-nopanel', !layout.panel); try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* blocked */ } };
+  const designFile = h('input', { type: 'file', accept: '.json,application/json', hidden: true }) as HTMLInputElement;
+  type MItem = { label?: string; kbd?: string; act?: () => void; off?: boolean; on?: boolean; sub?: MItem[]; sep?: true };
+  const newPiece = (id: Family) => { S.design = defaultDesign(id); S.zones = []; S.rules = []; S.rail = 'studio'; S.step = 'design'; changed(true); renderAll(); };
+  const saveFile = async (name: string, data: Uint8Array) => { try { if (opts.save) await opts.save(name, data); else if (canDownload) download(name, new Blob([data as BlobPart])); else { toast('Downloads are blocked here'); return; } toast(`Saved ${name}`); } catch (e) { toast((e as { code?: string })?.code === 'declined' ? 'Not saved' : 'Saving is not available here'); } };
+  const menuDefs = (): [string, MItem[]][] => {
+    const pct = Math.round(uiScale * 100);
+    return [
+      ['File', [
+        { label: 'New', sub: FAMS.map((f) => ({ label: f.name, act: () => newPiece(f.id as Family) })) },
+        { label: 'Open from library…', act: () => { S.rail = 'library'; renderAll(); } },
+        { label: 'Open design file…', act: () => designFile.click() },
+        { sep: true },
+        { label: 'Save to library', kbd: 'Ctrl+S', act: () => saveB.click() },
+        { label: 'Save design file', act: () => void saveFile(`${fileBase()}.json`, new TextEncoder().encode(JSON.stringify({ app: 'motionex-modeller', version: 1, design: S.design, color: S.color }))) },
+        { sep: true },
+        { label: 'Export…', kbd: 'Ctrl+E', act: () => openExport() },
+      ]],
+      ['Edit', [
+        { label: 'Undo', kbd: 'Ctrl+Z', off: !past.length, act: undo },
+        { label: 'Redo', kbd: 'Ctrl+Shift+Z', off: !future.length, act: redo },
+        { sep: true },
+        { label: 'Surprise me', act: () => surpriseB.click() },
+        { label: 'Reset piece to defaults', act: () => { const name = S.design.name; S.design = defaultDesign(S.design.family); S.design.name = name; changed(true); renderAll(); } },
+      ]],
+      ['View', [
+        { label: 'Fit view', kbd: 'Ctrl+0', act: () => view.fit() },
+        { label: 'Dark mode', on: root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches), act: () => themeB.click() },
+        { sep: true },
+        { label: 'Shapes panel', on: layout.strip, act: () => { layout.strip = !layout.strip; applyLayout(); } },
+        { label: 'Properties panel', on: layout.panel, act: () => { layout.panel = !layout.panel; applyLayout(); } },
+        { sep: true },
+        { label: 'Interface size', sub: [...[75, 90, 100, 115, 125, 150, 200].map((v) => ({ label: `${v}%`, on: pct === v, act: () => setScalePct(v) })), { sep: true as const }, { label: 'Custom…', act: () => { settingsPop.hidden = false; renderSettings(); } }] },
+      ]],
+      ['Help', [
+        { label: 'Help and guides', act: () => { helpFocus = ''; S.rail = 'help'; renderAll(); } },
+        { label: 'Keyboard shortcuts', act: () => { helpFocus = 'Keyboard shortcuts'; S.rail = 'help'; renderAll(); } },
+      ]],
+    ];
+  };
+  const menuBar = () => {
+    const nav = h('nav', { class: 'mxs-menus', role: 'menubar', 'aria-label': 'Menu' });
+    const wraps: HTMLElement[] = []; let openAt = -1;
+    const close = () => { openAt = -1; wraps.forEach((w) => { w.classList.remove('open'); w.querySelector(':scope > .mxs-menu')?.remove(); w.firstElementChild?.setAttribute('aria-expanded', 'false'); }); };
+    const draw = (items: MItem[], sub = false): HTMLElement => {
+      const m = h('div', { class: `mxs-menu${sub ? ' mxs-msub' : ''}`, role: 'menu' });
+      for (const it of items) {
+        if (it.sep) { m.append(h('div', { class: 'mxs-msep', role: 'separator' })); continue; }
+        const b = h('button', { class: `mxs-mi${it.sub ? ' has-sub' : ''}`, role: it.on !== undefined ? 'menuitemradio' : 'menuitem', 'aria-checked': it.on === undefined ? false : String(!!it.on), disabled: !!it.off }, h('span', { class: 'mxs-mk' }, it.on ? '✓' : ''), h('span', {}, it.label ?? ''), it.kbd ? h('span', { class: 'mxs-kbd' }, it.kbd) : null);
+        if (it.sub) { const w = h('div', { class: 'mxs-mwrap2' }, b, draw(it.sub, true)); b.onclick = (e) => { e.stopPropagation(); w.classList.toggle('sub-open'); }; m.append(w); }
+        else b.onclick = () => { close(); it.act?.(); };
+        m.append(...(it.sub ? [] : [b]));
+      }
+      return m;
+    };
+    const open = (i: number, focusFirst = false) => { close(); openAt = i; const w = wraps[i]; w.classList.add('open'); w.firstElementChild?.setAttribute('aria-expanded', 'true'); const m = draw(menuDefs()[i][1]); w.append(m); if (focusFirst) m.querySelector<HTMLElement>('.mxs-mi:not(:disabled)')?.focus(); };
+    menuDefs().forEach(([name], i) => {
+      const b = h('button', { class: 'mxs-mb', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, name);
+      b.onclick = () => (openAt === i ? close() : open(i));
+      b.onpointerenter = () => { if (openAt >= 0 && openAt !== i) open(i); };
+      b.onkeydown = (e) => { if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(i, true); } };
+      const w = h('span', { class: 'mxs-mwrap' }, b); wraps.push(w); nav.append(w);
+    });
+    nav.onkeydown = (e) => {
+      const cur = document.activeElement as HTMLElement | null, items = [...(wraps[openAt]?.querySelectorAll<HTMLElement>(':scope > .mxs-menu > .mxs-mi:not(:disabled), :scope > .mxs-menu > .mxs-mwrap2 > .mxs-mi') ?? [])];
+      if (e.key === 'Escape') { const had = openAt; close(); (wraps[Math.max(had, 0)]?.firstElementChild as HTMLElement | undefined)?.focus(); }
+      else if (openAt >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); const i = items.indexOf(cur as HTMLElement); items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); }
+      else if (openAt >= 0 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); const j = (openAt + (e.key === 'ArrowRight' ? 1 : -1) + wraps.length) % wraps.length; open(j, true); }
+    };
+    document.addEventListener('mousedown', (e) => { if (openAt >= 0 && !nav.contains(e.target as Node)) close(); });
+    return nav;
+  };
+  let helpFocus = '';
+  const top = M
+    ? h('header', { class: 'mxs-top' },
+      h('div', { class: 'mxs-tleft' }, h('div', { class: 'mxs-brand' }, h('span', { class: 'mxs-logo' }, 'M'), h('b', {}, 'Motionex'), h('small', {}, 'Modeller')), menuBar(), h('span', { class: 'mxs-popwrap mxs-setwrap' }, settingsPop)),
+      h('div', { class: 'mxs-tgroup mxs-tmid' }, undoB, redoB, nameIn, saveB),
+      h('div', { class: 'mxs-tgroup mxs-right' }, backB, surpriseB, themeB, topExport))
+    : h('header', { class: 'mxs-top' },
+      h('div', { class: 'mxs-brand' }, h('b', {}, 'Motionex'), h('small', {}, 'Studio'), h('span', { class: 'mxs-popwrap' }, settingsB, settingsPop)),
+      h('div', { class: 'mxs-tgroup' }, undoB, redoB, nameIn, saveB),
+      steps,
+      h('div', { class: 'mxs-tgroup mxs-right' }, surpriseB, printerBox, sliceTopB, themeB));
 
   // ───────── rail + strip + centre + right
   const rail = h('nav', { class: 'mxs-rail' });
@@ -192,18 +302,88 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const glHost = h('div', { class: 'mxs-glhost' });
   const right = h('aside', { class: 'mxs-panel' });
   const page = h('section', { class: 'mxs-page' });
-  const body = h('div', { class: 'mxs-body' }, rail, strip, stage, right, page);
-  root.append(top, body);
+  const body = h('div', { class: 'mxs-body' }, ...(M ? [] : [rail]), strip, stage, right, page);
+  const statusBar = h('footer', { class: 'mxs-status' }, statusTip, statusModel);
+  root.append(top, body, ...(M ? [statusBar, designFile] : []));
+  if (M) {
+    applyLayout();
+    root.addEventListener('pointerover', (e) => setTip(tipOf(e.target as Element)));
+    root.addEventListener('pointerleave', () => setTip(''));
+    root.addEventListener('focusin', (e) => setTip(tipOf(e.target as Element)));
+    root.addEventListener('focusout', () => setTip(''));
+    new MutationObserver(() => { tipify(right); tipify(strip); tipify(page); }).observe(root, { childList: true, subtree: true });
+    designFile.onchange = async () => {
+      const f = designFile.files?.[0]; designFile.value = ''; if (!f) return;
+      try {
+        const j = JSON.parse(await f.text()); const d = (j?.design ?? j) as Design;
+        if (!d || typeof d !== 'object' || !d.family || !FAMS.some((x) => x.id === d.family)) throw new Error('not a Modeller design');
+        S.design = d; if (typeof j.color === 'string') S.color = j.color; S.zones = []; S.rules = []; sanitizeDesign(S.design); adoptFitting(S.design); S.rail = 'studio'; changed(true); renderAll(); toast(`Opened ${f.name}`);
+      } catch (e) { toast(`Could not open ${f.name}: ${(e as Error).message}`); }
+    };
+  }
 
   const view = new StudioView(glHost);
   view.meshWorker = opts.meshWorker ?? null;
+  view.cadWasm = opts.cadWasm ?? null;
+  const cadNote = h('div', { class: 'mxs-cadnote', hidden: '' });
+  // ── loader: a progress ring in the middle of the stage with the real percentage, what is happening, a time estimate and Cancel
+  const NS = 'http://www.w3.org/2000/svg', C = 2 * Math.PI * 54;
+  const ldRing = document.createElementNS(NS, 'svg'); ldRing.setAttribute('viewBox', '0 0 140 140'); ldRing.setAttribute('class', 'mxs-ld-ring');
+  ldRing.innerHTML = `<circle class="ld-track" cx="70" cy="70" r="54"/><circle class="ld-bar" cx="70" cy="70" r="54" stroke-dasharray="${C}" stroke-dashoffset="${C}"/><g class="ld-cutter"><circle cx="70" cy="16" r="5"/></g>`;
+  const ldPct = h('div', { class: 'mxs-ld-pct' }, '0%'), ldLabel = h('div', { class: 'mxs-ld-label' }, 'Preparing'), ldEta = h('div', { class: 'mxs-ld-eta' }, '');
+  const ldSteps = h('div', { class: 'mxs-ld-steps' }, ...Array.from({ length: 6 }, () => h('i', {})));
+  const ldCancel = h('button', { class: 'mxs-btn mxs-ld-cancel' }, 'Cancel');
+  const loader = h('div', { class: 'mxs-loader', hidden: '', role: 'status', 'aria-live': 'polite' }, h('div', { class: 'mxs-ld-card' }, h('div', { class: 'mxs-ld-wrap' }, h('div', { class: 'mxs-ld-dash' }), ldRing, ldPct), ldLabel, ldSteps, ldEta, ldCancel));
+  let ldTarget = 0, ldShown = 0, ldRaf = 0, ldStart = 0, ldTimer = 0, ldLast = 0, ldIndeterminate = false, ldVisible = false;
+  const ldBar = ldRing.querySelector('.ld-bar') as SVGCircleElement, ldCut = ldRing.querySelector('.ld-cutter') as SVGGElement;
+  const ldDraw = () => {
+    const now = performance.now();
+    // ease towards what the build reports; between reports creep forward a little so the ring never looks stuck
+    const cap = Math.min(0.98, ldTarget + 0.06), creep = now - ldLast > 1200 ? (cap - ldShown) * 0.004 : 0;
+    ldShown += (ldTarget - ldShown) * 0.1 + Math.max(0, creep);
+    const f = ldIndeterminate ? 0.18 : Math.min(1, Math.max(0, ldShown));
+    ldBar.setAttribute('stroke-dashoffset', String(C * (1 - f)));
+    ldCut.setAttribute('transform', `rotate(${ldIndeterminate ? (now / 4) % 360 : f * 360} 70 70)`);
+    ldPct.textContent = ldIndeterminate ? '…' : `${Math.round(f * 100)}%`;
+    const el = (now - ldStart) / 1000;
+    ldEta.textContent = !ldIndeterminate && f > 0.1 && f < 0.97 ? `about ${Math.max(1, Math.round((el / f) * (1 - f)))} s left` : el > 3 ? `${Math.round(el)} s` : '';
+    const lit = Math.floor(f * 6); Array.from(ldSteps.children).forEach((d, i) => d.classList.toggle('on', i < lit || (i === lit && !ldIndeterminate)));
+    ldRaf = requestAnimationFrame(ldDraw);
+  };
+  const ldShow = () => { ldVisible = true; loader.hidden = false; ldRaf = requestAnimationFrame(ldDraw); };
+  const ldHide = () => { clearTimeout(ldTimer); ldTimer = 0; cancelAnimationFrame(ldRaf); ldVisible = false; ldStart = 0; ldTarget = 0; ldShown = 0; ldIndeterminate = false; loader.hidden = true; };
+  ldCancel.onclick = () => { ldHide(); view.cancelBuild(); };
+  view.onProgress = (p) => {
+    if (!p) { ldHide(); return; }
+    if (!ldStart) { ldStart = performance.now(); ldLast = ldStart; }
+    ldLabel.textContent = p.label.endsWith('…') ? p.label : `${p.label}…`;
+    if (p.overall >= 0) { ldIndeterminate = false; ldTarget = Math.max(ldTarget, p.overall); ldLast = performance.now(); } else ldIndeterminate = ldTarget <= 0;   // forward only: a stage that restarts never moves the ring back
+    if (!ldVisible && !ldTimer) ldTimer = window.setTimeout(ldShow, 350);   // quick builds never flash a loader
+  };
+  let cadSlow = 0;
+  view.onCadStatus = (st, info) => {
+    clearTimeout(cadSlow);
+    if (st === 'building') cadSlow = window.setTimeout(() => { if (cadNote.classList.contains('building')) cadNote.textContent = 'Still building the exact CAD model… dense and shaded patterns can take a few minutes. The last model stays on screen meanwhile.'; }, 12000);
+    cadNote.hidden = st === 'idle';
+    cadNote.className = `mxs-cadnote ${st === 'unsupported' ? 'failed' : st === 'cancelled' ? 'failed' : st}`;
+    cadNote.textContent = st === 'cancelled' ? 'Build cancelled. The previous model is shown. ' : st === 'building' ? 'Building the exact CAD model…' : st === 'ready' ? `Exact CAD model${info ? ` · built in ${info}` : ''}` : st === 'unsupported' ? `No exact CAD form for this pattern yet (${info ?? ''}). Showing the plain plate and case without relief; export uses the simplified solid.` : st === 'failed' ? `CAD kernel unavailable${info ? `: ${info}` : ''}. Showing the plain plate and case without relief; STEP uses the simplified solid.` : '';
+    if (st === 'cancelled') { const retry = h('button', { class: 'mxs-btn mxs-sm' }, 'Retry'); retry.onclick = () => view.rebuild(); cadNote.append(retry); }
+  };
+  // Modeller: "Actual" shows the exact CAD model that will be exported, so it can be checked first; export reuses it
+  const actualB = h('button', { class: 'mxs-actual', title: 'Show the exact model that will be exported. Exporting afterwards does not build it again.', 'aria-pressed': 'false' }, icon('cube', 15), h('span', {}, 'Actual')) as HTMLButtonElement;
+  actualB.hidden = !M || !opts.cadWasm;
+  actualB.onclick = () => { if (view.actualOn()) view.showPreview(); else if (!view.showActual()) toast('The exact model is not available in this browser.'); };
+  view.onActual = (on) => { actualB.classList.toggle('on', on); actualB.setAttribute('aria-pressed', String(on)); if (!on) actualB.classList.remove('busy'); };
+  const prevCadStatus = view.onCadStatus!;
+  view.onCadStatus = (st, info) => { prevCadStatus(st, info); actualB.classList.toggle('busy', st === 'building' && view.actualOn()); if ((st === 'unsupported' || st === 'failed') && M) toast(`No exact model: ${info ?? 'this design cannot be built yet'}`); };
   const estCard = h('div', { class: 'mxs-est' });
   const viewBar = h('div', { class: 'mxs-viewbar' });
   const layerBar = h('div', { class: 'mxs-layerbar' });
   const staleTag = h('div', { class: 'mxs-stale' });
   const fitB = h('button', { class: 'mxs-ib mxs-fit', title: 'Fit view', 'aria-label': 'Fit view' }, icon('fit')); fitB.onclick = () => view.fit();
   const gate = h('div', { class: 'mxs-gate' });
-  stage.append(glHost, h('div', { class: 'mxs-crumb' }), fitB, staleTag, estCard, h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
+  if (M) statusBar.append(cadNote);
+  stage.append(glHost, h('div', { class: 'mxs-crumb' }), ...(M ? [] : [cadNote]), loader, fitB, ...(M ? [actualB] : []), staleTag, ...(M ? [] : [estCard]), h('div', { class: 'mxs-bottom' }, layerBar, viewBar), gate);
 
   // ───────── printers
   const printerList = () => {
@@ -282,6 +462,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     fullTimer = window.setTimeout(() => view.setDesign(S.design, S.color), 220);
   }
   function changed(designChanged: boolean) {
+    if (M && designChanged) sanitizeDesign(S.design);
     // a lamp holder seat must lie on the bed: the print orientation follows it
     const rf = requiredFlip(S.design); if (rf !== null && S.slice.flip !== rf) { S.slice.flip = rf; view.flip = rf; }
     persist(); snapshot();
@@ -346,8 +527,9 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
 
 
   async function saveOut(b: HTMLButtonElement, name: string, data: Uint8Array) {
-    if (opts.save) { try { await opts.save(name, data); flash(b, 'Saved'); } catch (e) { const c = (e as { code?: string })?.code; flash(b, c === 'declined' ? 'Not saved' : 'Saving is not available here'); } return; }
-    if (!canDownload) { flash(b, 'Downloads are blocked here'); return; }
+    const say = (t: string) => { flash(b, t); if (M) toast(t); };
+    if (opts.save) { try { await opts.save(name, data); say(M ? `Saved ${name}` : 'Saved'); } catch (e) { const c = (e as { code?: string })?.code; say(c === 'declined' ? 'Not saved' : 'Saving is not available here'); } return; }
+    if (!canDownload) { say('Downloads are blocked here'); return; }
     download(name, new Blob([data as BlobPart]));
   }
   // library: IndexedDB in the web app (room for image reliefs), localStorage otherwise
@@ -366,24 +548,29 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     (S.design as Design & { _id?: string })._id = id;
     const entry: Saved = { id, name: S.design.name, design: structuredClone(S.design), zones: structuredClone(S.zones), rules: structuredClone(S.rules), at: Date.now() };
     await libSet([entry, ...lib.filter((x) => x.id !== id)].slice(0, opts.storage ? 500 : 60));
-    flash(saveB, 'Saved');
+    flash(saveB, 'Saved'); if (M) toast(`Saved “${S.design.name}” to the library`);
   };
   surpriseB.onclick = () => { const name = S.design.name, paint = S.design.paint; S.design = surprise(S.design.family); S.design.name = name; if (paint) S.design.paint = paint; changed(true); renderAll(); };
   themeB.onclick = () => { const dark = !(root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)); S.theme = dark ? 'dark' : 'light'; root.dataset.theme = S.theme; persist(); view.setTheme(dark); };
   exportB.onclick = () => {
+    if (M) closeExport();
     exportB.disabled = true; const label = M ? 'Download' : 'Export model (STL)'; exportB.lastChild!.textContent = M ? 'Preparing…' : 'Preparing STL…';
     const work = M
       ? view.exportFile(JSON.parse(JSON.stringify(S.design)), S.fmt, fileBase(), S.design.family === 'coaster' ? S.scope : 'all').then((f) => saveOut(exportB, f.name, f.data))
       : view.exportStl(JSON.parse(JSON.stringify(S.design))).then((stl) => saveOut(exportB, `${fileBase()}.stl`, new Uint8Array(stl)));
-    void work.catch((e) => flash(exportB, `Export failed: ${String((e as Error).message)}`))
+    void work.catch((e) => { const m = /cancelled/i.test(String((e as Error).message)) ? 'Export cancelled' : `Export failed: ${String((e as Error).message)}`; flash(exportB, m); if (M) toast(m); })
       .finally(() => { exportB.disabled = false; setTimeout(() => { exportB.textContent = ''; exportB.append(icon('export'), label ?? 'Download'); }, 1500); });
   };
-  topExport.onclick = () => { S.rail = 'studio'; renderAll(); right.scrollTo?.({ top: right.scrollHeight, behavior: 'smooth' }); exportB.focus(); };
+  topExport.onclick = () => { if (M) { openExport(); return; } S.rail = 'studio'; renderAll(); right.scrollTo?.({ top: right.scrollHeight, behavior: 'smooth' }); exportB.focus(); };
   const fileBase = () => slug(S.design.name) + (isStandPart(S.design) ? '-stand' : '');
   nameIn.oninput = () => { S.design.name = nameIn.value || 'Untitled piece'; persist(); };
   const onKey = (e: KeyboardEvent) => {
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (M && mod && (k === 's' || k === 'e' || k === '0')) { e.preventDefault(); if (k === 's') saveB.click(); else if (k === 'e') openExport(); else view.fit(); return; }
+    if (M && e.key === 'Escape' && !exportDlg.hidden) { closeExport(); return; }
     const tag = (e.target as HTMLElement).tagName; if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    else if (M && mod && k === 'y') { e.preventDefault(); redo(); }
   };
   window.addEventListener('keydown', onKey);
 
@@ -418,7 +605,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     strip.innerHTML = '';
     strip.className = `mxs-strip mxs-strip-${S.step}`;
     if (S.step === 'design') {
-      for (const f of FAMILIES) {
+      for (const f of FAMS) {
         const b = h('button', { class: `mxs-fam${S.design.family === f.id ? ' on' : ''}`, title: f.hint }, icon(f.id, 20), h('span', {}, f.name));
         b.onclick = () => { if (S.design.family === f.id) return; const name = S.design.name, pal = S.design.paint?.palette; S.design = defaultDesign(f.id as Family); S.design.name = name; if (M && pal) S.design.paint = { palette: [...pal], regions: [] }; changed(true); renderAll(); };
         strip.append(b);
@@ -494,7 +681,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function renderPanel() {
     right.innerHTML = '';
     right.append(h('div', { class: 'mxs-ptitle' }, 'Properties'));
-    if (M) { designPanel(); right.append(exportGroup()); }
+    if (M) designPanel();
     else if (S.step === 'design') designPanel();
     else if (S.step === 'motion') motionPanel();
     else slicePanel();
@@ -544,7 +731,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const gal = h('div', { class: 'mxs-chips mxs-chips-4' });
     for (const sh of COASTER_SHAPES) {
       const cv = h('canvas', { width: '44', height: '44' }) as HTMLCanvasElement;
-      { const g = cv.getContext('2d')!; g.beginPath(); for (let i = 0; i <= 180; i++) { const th = (i / 180) * Math.PI * 2, r = 19 * sectionMul(sh, th); const x = 22 + r * Math.cos(th), y = 22 - r * Math.sin(th); if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.closePath(); g.fillStyle = 'rgba(239,108,42,0.18)'; g.fill(); g.strokeStyle = '#ef6c2a'; g.lineWidth = 1.5; g.stroke(); }
+      { const g = cv.getContext('2d')!; g.beginPath(); for (let i = 0; i <= 180; i++) { const th = (i / 180) * Math.PI * 2, r = 19 * sectionMul(sh, th); const x = 22 + r * Math.cos(th), y = 22 - r * Math.sin(th); if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.closePath(); g.fillStyle = PAL.f2; g.fill(); g.strokeStyle = PAL.c; g.lineWidth = 1.5; g.stroke(); }
       const b = h('button', { class: `mxs-chip${c.shape === sh.id ? ' on' : ''}` }, cv, h('span', {}, sh.name));
       b.onclick = () => { Object.assign(c, { shape: sh.id, section: sh.section, sides: sh.sides, depth: sh.depth }); dChange(); renderPanel(); };
       gal.append(b);
@@ -652,19 +839,20 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       if (isLamp(D())) right.append(fittingGroup());
     } else if (S.designTab === 'relief') {
       const rl = D().relief;
-      const search = h('input', { type: 'search', class: 'mxs-search', placeholder: `Search ${ALL_RELIEFS.length} reliefs…`, value: reliefQuery, 'aria-label': 'Search reliefs' }) as HTMLInputElement;
-      const grpSel = select<string>([['', 'All regions & styles'], ...[...new Set(ALL_RELIEFS.map((r) => r.group))].map((g) => [g, g] as [string, string])], () => reliefGroup, (v) => { reliefGroup = v; fillChips(); });
+      const search = h('input', { type: 'search', class: 'mxs-search', placeholder: `Search ${M ? ALL_RELIEFS.filter((r) => offers(D().family, r.id)).length : ALL_RELIEFS.length} reliefs…`, value: reliefQuery, 'aria-label': 'Search reliefs' }) as HTMLInputElement;
+      if (M && reliefGroup && !ALL_RELIEFS.some((r) => r.group === reliefGroup && offers(D().family, r.id))) reliefGroup = '';   // a region with nothing offered for this piece would show an empty list
+      const grpSel = select<string>([['', 'All regions & styles'], ...[...new Set(ALL_RELIEFS.filter((r) => !M || offers(D().family, r.id)).map((r) => r.group))].map((g) => [g, g] as [string, string])], () => reliefGroup, (v) => { reliefGroup = v; fillChips(); });
       const chips = h('div', { class: 'mxs-rlist' });
       const fillChips = () => {
         chips.innerHTML = '';
         const q = reliefQuery.toLowerCase();
-        const list = ALL_RELIEFS.filter((r) => (!reliefGroup || r.group === reliefGroup) && (!q || r.name.toLowerCase().includes(q) || r.group.toLowerCase().includes(q)));
+        const list = ALL_RELIEFS.filter((r) => (!M || offers(D().family, r.id)) && (!reliefGroup || r.group === reliefGroup) && (!q || r.name.toLowerCase().includes(q) || r.group.toLowerCase().includes(q)));
         for (const g of [...new Set(list.map((r) => r.group))]) {
           chips.append(h('div', { class: 'mxs-cat' }, g));
           const grid = h('div', { class: 'mxs-chips mxs-chips-3' });
           for (const r of list.filter((x) => x.group === g)) {
             const b = h('button', { class: `mxs-chip mxs-rchip${rl.kind === r.id ? ' on' : ''}`, title: `${r.name} · ${r.group}` }, reliefIcon(r.id), h('span', {}, r.name));
-            b.onclick = () => { D().relief = { ...D().relief, kind: r.id, count: r.count, depth: r.depth }; dChange(); renderPanel(); };
+            b.onclick = () => { const o = D().relief; D().relief = { ...o, kind: r.id, count: r.count, depth: r.depth, rot: undefined, swirl: undefined, spiral: undefined, aspect: undefined, slant: undefined, rowShift: undefined, sharp: undefined, invert: undefined }; sanitizeDesign(D()); dChange(); renderPanel(); };
             grid.append(b);
           }
           chips.append(grid);
@@ -677,21 +865,26 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       requestAnimationFrame(() => chips.querySelector('.mxs-rchip.on')?.scrollIntoView({ block: 'nearest' }));
       if (rl.kind !== 'smooth') {
         const custom = !RELIEFS.some((x) => x.id === rl.kind);
+        const warpOk = !(M && D().coaster && !warpable(rl));   // imported drawings and sharp-edged patterns are cut as exact outlines: only smooth patterns can be turned, swirled or stretched
         right.append(group(`Edit · ${ALL_RELIEFS.find((x) => x.id === rl.kind)?.name ?? (rl.kind === 'image' ? 'Imported' : rl.kind)}`,
-          D().coaster ? row('Relief', seg<'emboss' | 'deboss' | 'through'>([['emboss', 'Raised'], ['deboss', 'Carved'], ['through', 'Cut through']], () => D().coaster!.mode, (v) => { D().coaster!.mode = v; dChange(); renderPanel(); })) : null,
+          D().coaster ? row('Relief', seg<'emboss' | 'deboss' | 'through'>([['emboss', 'Raised'], ['deboss', 'Carved'], ...(M && (() => { try { const g = D().relief.kind === 'image' ? null : patternGeo(D().relief.kind, 1, 'x'); return (!!g && g.base > 0.06) || (D().relief.kind !== 'image' && !EXACT_PATTERNS.has(D().relief.kind)); } catch { return false; } })() ? [] : [['through', 'Cut through'] as ['through', string]])], () => D().coaster!.mode, (v) => { D().coaster!.mode = v; dChange(); renderPanel(); })) : null,
           D().coaster ? row('Plain border', num(() => D().coaster!.border, (v) => (D().coaster!.border = v), 0, 20, 0.5, 'mm', dChange)) : null,
           D().coaster ? null : row('Relief on', seg<'outside' | 'inside' | 'both'>([['outside', 'Outside'], ['inside', 'Inside'], ['both', 'Both']], () => rl.side ?? 'outside', (v) => { rl.side = v; dChange(); renderPanel(); })),
           D().coaster ? null : row('Direction', seg<'raised' | 'carved'>([['raised', 'Raised'], ['carved', 'Carved']], () => (rl.depth < 0 ? 'carved' : 'raised'), (v) => { rl.depth = Math.abs(rl.depth) * (v === 'carved' ? -1 : 1); dChange(); renderPanel(); })),
-          row(rl.kind === 'image' ? 'Repeats around' : 'Count around', num(() => rl.count, (v) => (rl.count = v), 1, Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5))), 1, '', dChange), `Up to ${Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5)))} round this piece with a ${NZ().d} mm nozzle`),
+          row(rl.kind === 'image' || D().coaster ? (D().coaster ? 'Repeats across' : 'Repeats around') : 'Count around', num(() => rl.count, (v) => (rl.count = v), 1, Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5))), 1, '', dChange), `Up to ${Math.max(2, Math.floor((Math.PI * D().maxDiameter) / (NZ().minFeature * 1.5)))} round this piece with a ${NZ().d} mm nozzle`),
           row('Depth', num(() => rl.depth, (v) => (rl.depth = v), -8, 8, 0.1, 'mm', dChange), Math.abs(rl.depth) > D().wall * 1.5 ? `Deeper than ${(D().wall * 1.5).toFixed(1)} mm thins the wall.` : 'Negative depth carves in.'),
           custom ? row('Edge softness', num(() => rl.edge ?? 0.15, (v) => (rl.edge = v), 0, 1, 0.01, '', dChange), '0 = knife-sharp edges.') : null,
-          custom ? row('Cell height', num(() => rl.aspect ?? 1, (v) => (rl.aspect = v), 0.2, 5, 0.05, '×', dChange)) : null,
-          custom ? row('Slant', num(() => rl.slant ?? 0, (v) => (rl.slant = v), -60, 60, 1, '°', dChange)) : null,
-          custom ? row('Row offset', num(() => rl.rowShift ?? 0, (v) => (rl.rowShift = v), 0, 1, 0.05, '', dChange)) : null,
+          M && !D().coaster ? row('Spiral', num(() => rl.spiral ?? 0, (v) => (rl.spiral = v || undefined), -3, 3, 0.05, 'turns', dChange), 'Leans the whole pattern into a spiral up the piece.') : null,
+          M && D().coaster && warpOk ? row('Rotate', num(() => rl.rot ?? 0, (v) => (rl.rot = v || undefined), -180, 180, 1, '°', dChange)) : null,
+          M && D().coaster && warpOk ? row('Swirl', num(() => rl.swirl ?? 0, (v) => (rl.swirl = v || undefined), -45, 45, 0.5, '°/cell', dChange), 'Turns the pattern more the further it is from the centre.') : null,
+          custom && warpOk ? row('Cell height', num(() => rl.aspect ?? 1, (v) => (rl.aspect = v), 0.2, 5, 0.05, '×', dChange)) : null,
+          custom && warpOk ? row('Slant', num(() => rl.slant ?? 0, (v) => (rl.slant = v), -60, 60, 1, '°', dChange)) : null,
+          custom && warpOk ? row('Row offset', num(() => rl.rowShift ?? 0, (v) => (rl.rowShift = v), 0, 1, 0.05, '', dChange)) : null,
           custom ? row('Sharpness', num(() => rl.sharp ?? 1, (v) => (rl.sharp = v), 0.2, 4, 0.05, '', dChange)) : null,
-          custom ? row('Invert', toggle(() => !!rl.invert, (v) => (rl.invert = v), dChange)) : null,
+          custom && !(M && rl.kind === 'image') ? row('Invert', toggle(() => !!rl.invert, (v) => (rl.invert = v), dChange)) : null,
+          M ? (() => { const b = h('button', { class: 'mxs-btn mxs-reset' }, 'Reset pattern edits') as HTMLButtonElement; b.onclick = () => { Object.assign(rl, { rot: undefined, swirl: undefined, spiral: undefined, aspect: undefined, slant: undefined, rowShift: undefined, sharp: undefined, invert: undefined, edge: undefined, seed: undefined }); dChange(); renderPanel(); }; return b; })() : null,
           NOISE_RELIEFS.has(rl.kind) ? row('Variation', num(() => rl.seed ?? 1, (v) => (rl.seed = v), 1, 99, 1, '', dChange)) : null,
-          rl.kind === 'image' ? row('Style', seg<'vector' | 'shades'>([['vector', 'Sharp outline'], ['shades', 'Shades (photo)']], () => (rl.mapVector === false ? 'shades' : 'vector'), (v) => { rl.mapVector = v === 'vector'; dChange(); renderPanel(); })) : null,
+          rl.kind === 'image' && !M ? row('Style', seg<'vector' | 'shades'>([['vector', 'Sharp outline'], ['shades', 'Shades (photo)']], () => (rl.mapVector === false ? 'shades' : 'vector'), (v) => { rl.mapVector = v === 'vector'; dChange(); renderPanel(); })) : null,
           rl.kind === 'image' ? row('Placement', select<'tile' | 'band'>([['tile', 'Tile (square cells)'], ['band', 'Fit the range height']], () => rl.mapMode ?? 'tile', (v) => (rl.mapMode = v), () => { dChange(); renderPanel(); })) : null,
           rl.kind === 'image' && rl.mapMode === 'band' ? row('Repeats up', num(() => rl.tilesUp ?? 1, (v) => (rl.tilesUp = v), 1, 50, 1, '', dChange)) : null,
           D().coaster ? null : h('div', { class: 'mxs-sub' }, h('b', {}, 'Range (where it applies)'),
@@ -700,19 +893,19 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
             row('Transition', num(() => rl.transition * 100, (v) => (rl.transition = v / 100), 0, 30, 1, '%', dChange)))));
       }
       // import
-      const fileIn = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.dxf,image/*', hidden: true }) as HTMLInputElement;
-      const status = h('p', { class: 'mxs-hint' });
-      const useMap = (m: HeightMap) => { D().relief = { ...D().relief, kind: 'image', map: m, count: D().relief.kind === 'image' ? D().relief.count : 6, depth: D().relief.kind === 'image' ? D().relief.depth : 1.5, mapMode: D().relief.mapMode ?? 'tile' }; dChange(); renderPanel(); };
-      fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { useMap(await fileToMap(f, importOpts)); } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
+      const fileIn = h('input', { type: 'file', accept: M ? '.svg,.dxf' : '.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.dxf,image/*', hidden: true }) as HTMLInputElement;
+      const status = h('p', { class: 'mxs-hint mxs-live' });
+      const useMap = (m: HeightMap, vec?: { loops: import('../cad/curves').Loop[]; notes?: string[] }) => { D().relief = { ...D().relief, kind: 'image', map: m, vec, count: D().relief.kind === 'image' ? D().relief.count : 6, depth: D().relief.kind === 'image' ? D().relief.depth : 1.5, mapMode: D().relief.mapMode ?? 'tile' }; dChange(); renderPanel(); };
+      fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { const vec = await fileToVector(f); useMap(await fileToMap(f, importOpts), vec ?? undefined); if (vec?.notes?.length) status.textContent = vec.notes.join('. '); else if (vec) status.textContent = `${f.name}: exact outline kept (${vec.loops.length} closed shape${vec.loops.length > 1 ? 's' : ''}).`; else if (/\.(svg|dxf)$/i.test(f.name)) status.textContent = `${f.name}: no closed shapes found: the CAD model needs closed outlines.`; else status.textContent = `${f.name} is a bitmap: it shapes the preview, but an exact CAD model needs an SVG or DXF drawing.`; } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
       const up = h('button', { class: 'mxs-btn mxs-wide' }, icon('export'), 'Upload image, SVG or DXF…'); up.onclick = () => fileIn.click();
       const txt = h('input', { type: 'text', placeholder: 'Text or monogram', value: importText, 'aria-label': 'Relief text' }) as HTMLInputElement; txt.oninput = () => (importText = txt.value);
       const font = select<string>([['Georgia, serif', 'Serif'], ['system-ui, sans-serif', 'Sans'], ['"Courier New", monospace', 'Mono'], ['"Brush Script MT", cursive', 'Script'], ['Impact, sans-serif', 'Bold']], () => importFont, (v) => (importFont = v));
-      const useTxt = h('button', { class: 'mxs-btn mxs-sm' }, 'Use text'); useTxt.onclick = () => { if (importText.trim()) useMap(textToMap(importText, importFont, importOpts)); };
+      const useTxt = h('button', { class: 'mxs-btn mxs-sm' }, 'Use text'); useTxt.onclick = () => { if (importText.trim()) { useMap(textToMap(importText, importFont, importOpts), textToVector(importText, importFont) ?? undefined); status.textContent = 'Text kept as exact letter outlines.'; } };
       const prev = rl.kind === 'image' && rl.map ? mapPreview(rl.map) : null;
       right.append(group('Your own relief', fileIn, prev, up, h('div', { class: 'mxs-inl' }, txt, font, useTxt),
-        row('Soften edges', num(() => importOpts.soften, (v) => (importOpts.soften = v), 0, 8, 0.5, 'px')),
-        row('DXF line width', num(() => importOpts.lineWidth * 100, (v) => (importOpts.lineWidth = v / 100), 0.2, 6, 0.1, '%')),
-        row('Fill closed DXF shapes', toggle(() => importOpts.fillClosed, (v) => (importOpts.fillClosed = v))),
+        M ? null : row('Soften edges', num(() => importOpts.soften, (v) => (importOpts.soften = v), 0, 8, 0.5, 'px')),
+        M ? null : row('DXF line width', num(() => importOpts.lineWidth * 100, (v) => (importOpts.lineWidth = v / 100), 0.2, 6, 0.1, '%')),
+        M ? null : row('Fill closed DXF shapes', toggle(() => importOpts.fillClosed, (v) => (importOpts.fillClosed = v))),
         status,
         h('p', { class: 'mxs-hint' }, 'Dark parts are raised (use Invert to carve them). Photos work best with strong contrast; logos and line art give crisp reliefs. Settings above apply to the next import.')));
     } else if (M) {
@@ -782,19 +975,38 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
 
   /** Modeller: file format, what to include, and the download. */
-  function exportGroup() {
-    const d = D(), coaster = d.family === 'coaster' && !!d.coaster;
-    const fmts = h('div', { class: 'mxs-chips mxs-chips-3' });
-    for (const f of FORMATS) { const b = h('button', { class: `mxs-chip${S.fmt === f.id ? ' on' : ''}`, title: f.hint }, h('span', {}, f.label)); b.onclick = () => { S.fmt = f.id; persist(); renderPanel(); }; fmts.append(b); }
+  // ───────── Export: the top-right button opens this: pick the format, then Download
+  const exportDlg = h('div', { class: 'mxs-modal', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Export' });
+  root.append(exportDlg);
+  exportDlg.onmousedown = (e) => { if (e.target === exportDlg) closeExport(); };
+  function closeExport() { exportDlg.hidden = true; topExport.focus(); }
+  function openExport() {
+    S.rail = 'studio'; renderAll();
+    if (S.fmt === '3mf' && !paintActive(D())) S.fmt = 'stl';
+    if (S.fmt === 'stl-ascii') S.fmt = 'stl';
+    renderExport(); exportDlg.hidden = false; exportB.focus();
+  }
+  function renderExport() {
+    const d = D(), coaster = d.family === 'coaster' && !!d.coaster, painted = paintActive(d);
+    exportDlg.innerHTML = '';
+    const fmts = h('div', { class: 'mxs-dlg-fmts' });
+    for (const kind of ['cad', 'mesh'] as const) {
+      const chips = h('div', { class: 'mxs-chips mxs-chips-3' });
+      for (const f of FORMATS.filter((x) => x.kind === kind && x.id !== 'stl-ascii' && (x.id !== '3mf' || painted))) {
+        const b = h('button', { class: `mxs-chip${S.fmt === f.id ? ' on' : ''}`, 'aria-pressed': String(S.fmt === f.id) }, h('span', {}, f.label));
+        b.onclick = () => { S.fmt = f.id; persist(); renderExport(); exportB.focus(); }; chips.append(b);
+      }
+      fmts.append(h('div', { class: 'mxs-dlg-h' }, kind === 'cad' ? 'CAD' : 'Mesh'), chips);
+    }
     const parts = coaster ? select<ExportScope>([['all', d.coaster!.caseOn ? `Whole set (case + ${d.coaster!.count} plates)` : `All ${d.coaster!.count} plates`], ['plate', 'One plate'], ...(d.coaster!.caseOn ? [['case', 'Case only'] as [ExportScope, string]] : [])], () => (d.coaster!.caseOn || S.scope !== 'case' ? S.scope : 'all'), (v) => { S.scope = v; persist(); }) : null;
-    const fmt = FORMATS.find((f) => f.id === S.fmt)!;
-    const painted = paintActive(d);
-    return group('Export', fmts, h('p', { class: 'mxs-hint mxs-keep' }, painted && S.fmt === '3mf' ? `Colours are kept: ${slotsUsed(d)} filament${slotsUsed(d) > 1 ? 's' : ''} in the 3MF, opened in Bambu Studio or Orca with the colours on the model.` : fmt.hint),
-      painted && S.fmt !== '3mf' ? h('p', { class: 'mxs-hint mxs-amber mxs-keep' }, 'This format has no colours. Choose 3MF to keep them.') : null,
-      parts ? row('Include', parts, S.fmt === '3mf' || S.fmt === 'obj' || S.fmt === 'amf' ? 'Each part is its own object in the file.' : 'STL and PLY put every part in one mesh.') : null,
-      isStandPart(d) ? h('p', { class: 'mxs-hint mxs-keep' }, 'Exporting the stand. Switch to the shade under Lamp fitting to export that.') : null,
-      exportB,
-      h('p', { class: 'mxs-hint mxs-keep' }, 'Millimetres, z up, the piece standing on z = 0. Built at full quality, so big reliefs can take a few seconds.'));
+    const close = h('button', { class: 'mxs-ib mxs-dlg-x', 'aria-label': 'Close' }, icon('x', 14)); close.onclick = closeExport;
+    const cancel = h('button', { class: 'mxs-btn' }, 'Cancel'); cancel.onclick = closeExport;
+    exportDlg.append(h('div', { class: 'mxs-dlg' },
+      h('div', { class: 'mxs-dlg-top' }, h('b', {}, 'Export'), close),
+      fmts,
+      parts ? h('div', { class: 'mxs-row' }, h('label', {}, 'Include'), parts) : null,
+      painted && S.fmt !== '3mf' ? h('p', { class: 'mxs-amber mxs-dlg-w' }, 'Colours are only kept in 3MF.') : null,
+      h('div', { class: 'mxs-dlg-foot' }, cancel, exportB)));
   }
   const btn = (label: string, fn: () => void, on = false) => { const b = h('button', { class: `mxs-btn mxs-sm${on ? ' on' : ''}` }, label); b.onclick = fn; return b; };
   const ibtn = (ic: string, label: string, fn: () => void) => { const b = h('button', { class: 'mxs-ib', title: label, 'aria-label': label }, icon(ic, 14)); b.onclick = fn; return b; };
@@ -1002,7 +1214,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   let mStroke: { region: PaintRegion; stroke: { r: number; part: string; p: number[] }; last: [number, number, number] } | null = null;
   const brushOn = () => M && !toolBar.hidden && S.tool === 'brush';
   const mDab = (e: PointerEvent) => {
-    if (!mStroke) return;
+    if (!mStroke || view.pinching()) return;
     const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
     const P = S.design.paint!, [x, y, z] = hit.p, r = S.brushR;
     if (mStroke.stroke.p.length && Math.hypot(x - mStroke.last[0], y - mStroke.last[1], z - mStroke.last[2]) < Math.max(0.6, r * 0.3)) return;
@@ -1013,7 +1225,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     view.dab(hit, r, P.palette[mStroke.region.slot - 1] ?? P.palette[0]);
   };
   view.canvas.addEventListener('pointerdown', (e) => {
-    if (!brushOn() || e.button !== 0) return;
+    if (!brushOn() || e.button !== 0 || !e.isPrimary) return;
     const P = (S.design.paint ??= defaultPaint());
     if (brushSlot > P.palette.length) brushSlot = 1;
     let region = P.regions[P.regions.length - 1];
@@ -1294,8 +1506,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (S.rail === 'library') {
       void libGet().then((lib) => { if (S.rail !== 'library') return; page.innerHTML = '';
       const grid = h('div', { class: 'mxs-cards' });
-      for (const f of FAMILIES) { const b = h('button', { class: 'mxs-card mxs-new' }, icon(f.id, 26), h('b', {}, `New ${f.name.toLowerCase()}`)); b.onclick = () => { S.design = defaultDesign(f.id); S.zones = []; S.rules = []; S.rail = 'studio'; S.step = 'design'; result = null; view.setToolpath(null, [0, 0]); changed(true); renderAll(); }; grid.append(b); }
-      for (const p of lib) {
+      for (const f of FAMS) { const b = h('button', { class: 'mxs-card mxs-new' }, icon(f.id, 26), h('b', {}, `New ${f.name.toLowerCase()}`)); b.onclick = () => { S.design = defaultDesign(f.id); S.zones = []; S.rules = []; S.rail = 'studio'; S.step = 'design'; result = null; view.setToolpath(null, [0, 0]); changed(true); renderAll(); }; grid.append(b); }
+      for (const p of lib.filter((x) => FAMS.some((f) => f.id === x.design.family))) {
         const c = h('canvas', { width: '120', height: '90' }) as HTMLCanvasElement; drawOutline(c, p.design.profile);
         const open = h('button', { class: 'mxs-btn mxs-sm' }, 'Open'); open.onclick = () => { S.design = structuredClone(p.design); adoptFitting(S.design); S.zones = structuredClone(p.zones); S.rules = structuredClone(p.rules ?? []); S.activeRule = S.rules[0]?.id ?? null; S.activeZone = S.zones[0]?.id ?? null; S.rail = 'studio'; result = null; view.setToolpath(null, [0, 0]); changed(true); renderAll(); };
         const del = h('button', { class: 'mxs-btn mxs-sm' }, 'Delete'); del.onclick = async () => { await libSet((await libGet()).filter((x) => x.id !== p.id)); renderPage(); };
@@ -1370,10 +1582,12 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     } else if (S.rail === 'help') {
       const qa: [string, string][] = M ? [
         ['What is the Modeller?', 'The product generator of Motionex without the printing side. Pick a family (vase, pendant, table shade, bowl, coasters), shape it, give it a relief, and download the model. It makes 3D models only: no toolpaths, motions or G-code.'],
-        ['Which formats?', '3MF (millimetres, one object per part), STL binary or text, OBJ, PLY and AMF. Every file is built at full quality when you press Download.'],
+        ['Which formats?', 'STEP for CAD (exact surfaces), and 3MF, STL binary or text, OBJ, PLY and AMF for meshes. Every file is built at full quality when you press Download or choose File, Export as.'],
         ['Coasters', 'Make a case and N plates. In 3MF, OBJ and AMF each plate and the case are separate objects; in STL and PLY they are one mesh. You can also export one plate or only the case.'],
         ['Lamps', 'Pendants and table shades get a holder seat sized for real lamp holders and bulbs. A table shade also has a stand: switch Part to Stand under Lamp fitting and export it as its own file.'],
-        ['Mouse', 'Left drag orbits, right drag pans, wheel zooms. Ctrl+Z / Ctrl+Shift+Z undo and redo. Your work and library are kept in this browser.'],
+        ['Mouse', 'Left drag orbits, right drag pans, wheel zooms. Your work and library are kept in this browser.'],
+        ['Keyboard shortcuts', 'Ctrl+S saves to the library. Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. Ctrl+E goes to the export options. Ctrl+0 fits the view.'],
+        ['Menus', 'File: new piece, library, design files and every export format. Edit: undo, redo, surprise me, reset. View: fit, dark mode, hide the side panels, interface size. Move the pointer over anything to read what it does in the bar at the bottom.'],
       ] : [
         ['How does Motionex work?', 'Pick your printer, shape a piece in Design, add motions to bands of layers in Motion, then press Slice. The G-code is written only when you slice.'],
         ['What is a motion zone?', 'A band of layers (from / to height) with one motion from the library, its size, spacing, phase and how layers stack. Zones let a piece change motion as it grows.'],
@@ -1382,7 +1596,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         ['Mouse', 'Left drag orbits, right drag pans, wheel zooms. Ctrl+Z / Ctrl+Shift+Z undo and redo.'],
         ['Sending to a printer', 'In the desktop app, connect a printer under Printers (Bambu LAN, Klipper, OctoPrint, USB), choose it at the top right, slice, then Send & print.'],
       ];
-      page.append(h('h2', {}, 'Help'), ...qa.map(([q, a]) => h('details', { class: 'mxs-qa' }, h('summary', {}, q), h('p', {}, a))));
+      page.append(h('h2', {}, 'Help'), ...qa.map(([q, a]) => h('details', { class: 'mxs-qa', ...(q === helpFocus ? { open: true } : {}) }, h('summary', {}, q), h('p', {}, a))));
     }
   }
 
@@ -1390,11 +1604,11 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   let estOpen = false;
   function renderEstimate() {
     if (M) {
-      estCard.innerHTML = ''; estCard.classList.add('open'); estOpen = true;
+      statusModel.innerHTML = '';
       const d = S.design, e = estimate(d, S.slice.lineWidth, S.slice.layerHeight, S.slice.speed), sz = partSize(d);
       const w = isStandPart(d) ? [] : fittingWarnings(d);
       const dims = d.family === 'coaster' && d.coaster ? `${d.coaster.diameter} × ${d.coaster.diameter} × ${d.coaster.thickness} mm plate` : `${sz.diameter.toFixed(0)} Ø × ${sz.height.toFixed(0)} mm`;
-      addKids(estCard, h('div', { class: 'mxs-est-h' }, 'Model'), h('div', { class: 'mxs-metrics' }, ...([['Size', dims], ['Material', `≈ ${e.grams.toFixed(0)} g`]] as [string, string][]).map(([k, v]) => h('span', {}, h('small', {}, k), h('b', {}, v)))), ...w.map((t) => h('div', { class: 'mxs-est-w' }, t)));
+      addKids(statusModel, ...([['Size', dims], ['Material', `≈ ${e.grams.toFixed(0)} g`]] as [string, string][]).map(([k, v]) => h('span', { class: 'mxs-st-pill' }, h('small', {}, k), h('b', {}, v))), ...w.map((t) => h('span', { class: 'mxs-st-w' }, t)));
       return;
     }
     const e = estimate(S.design, S.slice.lineWidth, S.slice.layerHeight, S.slice.speed);
@@ -1421,7 +1635,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const tog = (label: string, on: boolean, fn: () => void, disabled = false) => { const b = h('button', { class: `mxs-vt${on ? ' on' : ''}`, disabled, title: `${on ? 'Hide' : 'Show'} ${label.toLowerCase()}`, 'aria-label': label }, icon(label === 'Model' ? 'cube' : 'line', 15)); b.onclick = fn; return b; };
     viewBar.append(
       tog('Model', showModel, () => { showModel = !showModel; if (!showModel && !showToolpath) showToolpath = !!curPath(); view.setVisibility(showModel, showToolpath); renderViewBar(); renderTools(); }),
-      tog(S.step === 'motion' ? 'Lines' : 'Toolpath', showToolpath, () => { showToolpath = !showToolpath; if (!showModel && !showToolpath) showModel = true; view.setVisibility(showModel, showToolpath); renderViewBar(); renderLayerBar(); renderTools(); }, !curPath()));
+      ...(M ? [] : [tog(S.step === 'motion' ? 'Lines' : 'Toolpath', showToolpath, () => { showToolpath = !showToolpath; if (!showModel && !showToolpath) showModel = true; view.setVisibility(showModel, showToolpath); renderViewBar(); renderLayerBar(); renderTools(); }, !curPath())]));
     if (S.step === 'slice' && result && showToolpath) {
       const st = h('div', { class: 'mxs-seg mxs-vseg' });
       for (const [v, ic, tip] of [['lines', 'line', 'Lines (fastest)'], ['ribbons', 'beads', 'Beads: real width and height'], ['tubes', 'tubes', 'Tubes: round beads, close-up']] as [PathStyle, string, string][]) { const b = h('button', { class: S.pathStyle === v ? 'on' : '', title: tip, 'aria-label': tip }, icon(ic, 15)); b.onclick = () => { S.pathStyle = v; persist(); view.setStyle(v); renderViewBar(); }; st.append(b); }
@@ -1472,7 +1686,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     updateTop(); renderRail(); renderStrip(); renderPrinterSel(); renderGate();
     const onStudio = S.rail === 'studio';
     stage.hidden = !onStudio; right.hidden = !onStudio; strip.hidden = !onStudio; page.hidden = onStudio;
-    body.classList.toggle('mxs-paged', !onStudio);
+    body.classList.toggle('mxs-paged', !onStudio); backB.hidden = onStudio;
     if (onStudio) syncPath();
     renderTools(); paintRules();
     if (onStudio) { renderPanel(); renderEstimate(); renderViewBar(); (stage.querySelector('.mxs-crumb') as HTMLElement).textContent = `${M ? 'Modeller' : 'Motionex'} · ${S.step === 'design' ? 'Design' : S.step === 'motion' ? 'Motion' : 'Slice'} · ${FAMILIES.find((f) => f.id === S.design.family)?.name}${isStandPart(S.design) ? ' · Stand' : ''}`; }
@@ -1488,7 +1702,14 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const el = h('div', { class: 'mxs-profwrap' }, c, h('div', { class: 'mxs-pnums' }, h('label', {}, 'Ø'), rIn, h('label', {}, 'height'), zIn, h('span', { class: 'mxs-unit' }, 'mm')));
     let sel = 0, drag = false;
     const pad = 22, maxR = () => D().maxDiameter / 2;
-    const box = () => { const s = Math.min((W - 2 * pad) / (maxR() * 1.15), (Hh - 2 * pad) / D().height); return { s, ox: W / 2 - 6, oy: Hh - pad }; };
+    // Scale: the whole profile must fit. The axis sits near the middle (the mirrored ghost is drawn on its left); a wide, low piece (bowl, tray)
+    // would run off the right edge from there, so the axis moves left until the right half fits, and the scale never exceeds what the width allows.
+    const box = () => {
+      const R1 = maxR() * 1.15, sH = (Hh - 2 * pad) / D().height, mid = W / 2 - 6;
+      let ox = mid, s = sH;
+      if (R1 * sH > W - pad - mid) { ox = Math.max(pad + 10, W - pad - R1 * sH); s = Math.min(sH, (W - pad - ox) / R1); }
+      return { s, ox, oy: Hh - pad };
+    };
     const nk = (t: number) => 1 - D().narrowTop * t;   // points are drawn where the curve really is (after narrowing)
     const toPx = (p: ProfilePoint) => { const { s, ox, oy } = box(); return [ox + p.r * nk(p.t) * maxR() * s, oy - p.t * D().height * s]; };
     const fromPx = (x: number, y: number): ProfilePoint => { const { s, ox, oy } = box(); const t = Math.max(0, Math.min(1, (oy - y) / s / D().height)); return { r: Math.max(0.02, Math.min(1.15, (x - ox) / s / maxR() / Math.max(0.05, nk(t)))), t }; };
@@ -1551,7 +1772,7 @@ async function copy(b: HTMLButtonElement, text: string) { try { await navigator.
 function drawThumb(c: HTMLCanvasElement, b: MotionBrush) {
   const g = c.getContext('2d'); if (!g) return;
   const pts = motionSamples(b, 120);
-  g.strokeStyle = '#ef6c2a'; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+  g.strokeStyle = PAL.c; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
   pts.forEach(([u, v], i) => { const x = 4 + (u / 2) * (c.width - 8), y = c.height / 2 - v * (c.height / 2 - 5); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
   g.stroke();
 }
@@ -1562,7 +1783,7 @@ function drawOutline(c: HTMLCanvasElement, pts: ProfilePoint[]) {
   g.clearRect(0, 0, W, H); g.beginPath();
   for (let i = 0; i <= 40; i++) { const t = i / 40, r = profileR(d, t); const x = W / 2 + r * s, y = H - m - t * (H - 2 * m); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
   for (let i = 40; i >= 0; i--) { const t = i / 40, r = profileR(d, t); g.lineTo(W / 2 - r * s, H - m - t * (H - 2 * m)); }
-  g.closePath(); g.fillStyle = 'rgba(239,108,42,0.14)'; g.fill(); g.strokeStyle = '#ef6c2a'; g.lineWidth = 1.5; g.stroke();
+  g.closePath(); g.fillStyle = PAL.f; g.fill(); g.strokeStyle = PAL.c; g.lineWidth = 1.5; g.stroke();
 }
 function sectionIcon(id: string) {
   const d = { ...defaultDesign('vase'), section: id, sides: id === 'fluted' ? 16 : 6, depth: 0.25 } as Design;

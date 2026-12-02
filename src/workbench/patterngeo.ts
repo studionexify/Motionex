@@ -9,7 +9,7 @@ import { PATTERNS, sampleMapCubic, type HeightMap } from './reliefs';
 const RES = 128;   // samples per pattern cell (≈0.3 mm on a 30 mm cell; sub-sample accurate after interpolation)
 const TILE = 10;   // tile size in cells: a common period of every pattern's internal repeats
 
-export interface Level { d: Float32Array; step: number }
+export interface Level { d: Float32Array; step: number; /** formula level this outline was cut at */ iso?: number }
 /** sharp: flat plateaus with exact outlines. hybrid: smooth shading inside regions, exact outlines where the
  *  height jumps (seigaiha, scales, quilted…): heights come from the formula, edges from the distance field. */
 export interface Geo { sharp: boolean; hybrid?: boolean; iso?: number; W: number; H: number; pu: number; pv: number; base: number; levels: Level[] }
@@ -131,14 +131,14 @@ function build(vals: Float32Array, W: number, H: number, pxPerCell: number, pu: 
     const inside = new Uint8Array(W * H); for (let i = 0; i < inside.length; i++) inside[i] = vals[i] > iso ? 1 : 0;
     const d = signedField(inside, W, H, pxPerCell);
     refine(d, W, H, pxPerCell, iso, at);
-    return { sharp: true, hybrid: true, iso, W, H, pu, pv, base: 0, levels: [{ d, step: 1 }] };
+    return { sharp: true, hybrid: true, iso, W, H, pu, pv, base: 0, levels: [{ d, step: 1, iso }] };
   }
   const cuts = pl.sharp ? pl.cuts : [{ iso: 0.5, step: 1 }];
   const levels: Level[] = cuts.map(({ iso, step }) => {
     const inside = new Uint8Array(W * H); for (let i = 0; i < inside.length; i++) inside[i] = vals[i] > iso ? 1 : 0;
     const d = signedField(inside, W, H, pxPerCell);
     refine(d, W, H, pxPerCell, iso, at);
-    return { d, step };
+    return { d, step, iso };
   });
   return { sharp: true, W, H, pu, pv, base: pl.sharp ? pl.base : 0, levels };
 }

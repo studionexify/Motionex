@@ -1,5 +1,5 @@
 // Motionex Modeller: the product generator (vases, pendants, table shades with stands, bowls, coaster sets)
-// without motions, slicing or printers. Exports STL, 3MF, OBJ, PLY and AMF. Runs as one self-contained page.
+// without motions, slicing or printers. Designs are CAD (B-rep); exports STEP (CAD) plus STL, 3MF, OBJ, PLY and AMF (mesh). Runs as one self-contained page.
 import JSZip from 'jszip';
 import { mountStudio } from '../src/workbench/studio';
 import MeshWorker from '../src/workbench/mesh.worker?worker&inline';
@@ -30,10 +30,27 @@ async function save(name: string, data: Uint8Array) {
   catch (e) { if ((e as { code?: string })?.code === 'declined') throw Object.assign(new Error('declined'), { code: 'declined' }); throw e; }
 }
 
+// The CAD kernel (OpenCascade, 22 MB wasm) travels inside the page as gzip + base64 text (<script type="text/plain" id="occt-b64">):
+// no file fetch can fail in any host. It is only decoded and started when a coaster, a stand or a CAD export needs it.
+async function cadWasm(): Promise<ArrayBuffer | null> {
+  const step = (m: string): never => { throw new Error(m); };
+  const el = document.getElementById('occt-b64');
+  if (!el || !el.textContent) step('the kernel data is not in the page');
+  let bin = '';
+  try { bin = atob(el!.textContent!.trim()); } catch (e) { step(`base64 decode failed (${(e as Error).message})`); }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (typeof DecompressionStream === 'undefined') step('this browser has no gzip support (DecompressionStream)');
+  try {
+    return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  } catch (e) { return step(`unpacking failed (${(e as Error).message})`); }
+}
+
 mountStudio(document.getElementById('app')!, {
   mode: 'modeller',
   save,
   meshWorker: () => new MeshWorker(),
+  cadWasm,
   storage: idb,
 });
 startPwa();

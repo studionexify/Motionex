@@ -10,7 +10,11 @@ export type ReliefKind = BaseRelief | (string & {});
 export interface Relief {
   kind: ReliefKind; count: number; depth: number; start: number; end: number; transition: number;
   aspect?: number; slant?: number; invert?: boolean; sharp?: number; seed?: number; rowShift?: number;
+  /** Pattern editing. Coasters: rotate the whole pattern (°) and swirl it (° of turn per cell away from the centre). Vases and bowls: spiral = turns of lean over the height. */
+  rot?: number; swirl?: number; spiral?: number;
   map?: HeightMap; mapMode?: 'tile' | 'band'; tilesUp?: number;
+  /** Imported SVG/DXF drawing as exact closed loops in the unit square of one tile (u right, v up): used for CAD instead of the bitmap. */
+  vec?: { loops: import('../cad/curves').Loop[]; notes?: string[] };
   /** Image as a sharp traced outline (default) or as grey shades (photos). */
   mapVector?: boolean;
   /** Which face carries the relief. Raised/carved is the sign of depth. */
@@ -101,6 +105,7 @@ export const RELIEFS: { id: ReliefKind; name: string; group: string; count: numb
   { id: 'ribbed', name: 'Ribbed', group: 'Vertical', count: 60, depth: 1.2 },
   { id: 'grooves', name: 'Grooves', group: 'Vertical', count: 40, depth: 1.5 },
   { id: 'fins', name: 'Fins', group: 'Vertical', count: 24, depth: 3 },
+  { id: 'twist', name: 'Twisted ribs', group: 'Vertical', count: 24, depth: 1.5 },
   { id: 'rings', name: 'Rings', group: 'Rings', count: 30, depth: 1.2 },
   { id: 'wavy', name: 'Wavy', group: 'Waves', count: 12, depth: 3 },
   { id: 'guilloche', name: 'Guilloche', group: 'Waves', count: 40, depth: 1 },
@@ -192,6 +197,7 @@ function cellRows(d: Design, t: number, n: number): number {
 
 export function relief(d: Design, t: number, th: number, R: number, raw = false): number {
   const rl = d.relief;
+  if (rl.spiral) th += TAU * rl.spiral * t;
   if (rl.kind === 'smooth' || rl.depth === 0) return 0;
   const tr = Math.max(1e-3, rl.transition);
   const band = clamp((t - rl.start) / tr, 0, 1) * clamp((rl.end - t) / tr, 0, 1);
@@ -205,6 +211,7 @@ export function relief(d: Design, t: number, th: number, R: number, raw = false)
     case 'ribbed': f = 0.5 + 0.5 * Math.cos(n * th); break;
     case 'grooves': f = -(Math.max(0, Math.cos(n * th)) ** 4); break;
     case 'fins': f = Math.max(0, Math.cos(n * th)) ** 12; break;
+    case 'twist': f = 0.5 + 0.5 * Math.cos(n * th + TAU * 1.5 * t); break;
     case 'rings': f = 0.5 + 0.5 * Math.cos(TAU * z / Math.max(1, d.height / n)); break;
     case 'wavy': f = Math.sin(n * th + TAU * 3 * t); break;
     case 'guilloche': f = 0.5 * (Math.sin(n * th + TAU * 5 * t) + Math.sin(n * th - TAU * 5 * t)); break;
@@ -446,6 +453,7 @@ function basicFlat(kind: string, u: number, v: number): number | null {
     case 'ribbed': return c(u);
     case 'grooves': return 1 - Math.max(0, Math.cos(P * u)) ** 4;
     case 'fins': return Math.max(0, Math.cos(P * u)) ** 12;
+    case 'twist': return c(u + v / 3);
     case 'rings': return c(Math.hypot(u, v));
     case 'wavy': return 0.5 + 0.5 * Math.sin(P * u + 1.2 * Math.sin(P * v / 3));
     case 'guilloche': return 0.5 + 0.25 * (Math.sin(P * (u + v / 2)) + Math.sin(P * (u - v / 2)));
@@ -460,16 +468,33 @@ function basicFlat(kind: string, u: number, v: number): number | null {
   }
 }
 
+/** Pattern edits on a flat plate: where in the pattern's own space the plate point (u, v) (in cells from the centre) lands.
+ *  Swirl and rotation turn the pattern; cell height, slant and row offset stretch, lean and stagger it. */
+export function warpUV(rl: Relief, u: number, v: number): [number, number] {
+  const sw = rl.swirl ?? 0, rot = rl.rot ?? 0;
+  if (sw || rot) {
+    const a = ((sw * Math.hypot(u, v) + rot) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    const x = u * c - v * s; v = u * s + v * c; u = x;
+  }
+  const asp = Math.max(0.1, rl.aspect ?? 1), sl = rl.slant ?? 0, rs = rl.rowShift ?? 0;
+  if (asp !== 1 || sl || rs) { const vv = v / asp; return [u + vv * Math.tan((sl * Math.PI) / 180) + Math.floor(vv) * rs, vv]; }
+  return [u, v];
+}
+/** Coaster patterns the exact CAD can turn, swirl and stretch: smooth ones (a fitted surface). Sharp-edged ones are traced to exact outlines, which the kernel cannot combine once they are turned. */
+export function warpable(rl: Relief): boolean { if (rl.kind === 'image') return false; try { return !planarPattern(rl, 10).geo; } catch { return false; } }
+export const warped = (rl: Relief) => !!((rl.swirl ?? 0) || (rl.rot ?? 0) || (rl.aspect ?? 1) !== 1 || (rl.slant ?? 0) || (rl.rowShift ?? 0));
+
 export function planarPattern(rl: Relief, cellMM: number) {
   if (basicFlat(rl.kind, 0, 0) !== null) {
-    const height = (u: number, v: number) => { let f = clamp(basicFlat(rl.kind, u, v)!, 0, 1); if ((rl.sharp ?? 1) !== 1) f = f ** (rl.sharp ?? 1); return rl.invert ? 1 - f : f; };
+    const height = (u0: number, v0: number) => { const [u, v] = warpUV(rl, u0, v0); let f = clamp(basicFlat(rl.kind, u, v)!, 0, 1); if ((rl.sharp ?? 1) !== 1) f = f ** (rl.sharp ?? 1); return rl.invert ? 1 - f : f; };
     return { height, edges: (_u: number, _v: number): number[] | null => null, bev: bevelOf(rl, cellMM), sharp: false, levels: 0 };
   }
   const n = Math.max(1, Math.round(rl.count));
   const pseudo = { relief: rl, maxDiameter: (cellMM * n) / Math.PI } as Design;
   const g = geoOf(pseudo, cellMM, false), p = rl.kind === 'image' ? null : patternById(rl.kind), seed = rl.seed ?? 1;
   const bev = bevelOf(rl, cellMM);
-  const height = (u: number, v: number): number => {
+  const height = (u0: number, v0: number): number => {
+    const [u, v] = warpUV(rl, u0, v0);
     let f: number;
     if (rl.kind === 'image') {
       if (!rl.map) return 0;
@@ -482,6 +507,6 @@ export function planarPattern(rl: Relief, cellMM: number) {
     if ((rl.sharp ?? 1) !== 1) f = f ** (rl.sharp ?? 1);
     return rl.invert ? 1 - f : f;
   };
-  const edges = (u: number, v: number): number[] | null => (g ? g.levels.map((lv) => geoSd(g, lv, u, rl.kind === 'image' ? 1 - frac(v) : v) * cellMM) : null);
-  return { height, edges, bev, sharp: !!g, levels: g ? g.levels.length : 0 };
+  const edges = (u0: number, v0: number): number[] | null => { const [u, v] = warpUV(rl, u0, v0); return (g ? g.levels.map((lv) => geoSd(g, lv, u, rl.kind === 'image' ? 1 - frac(v) : v) * cellMM) : null); };
+  return { height, edges, bev, sharp: !!g, levels: g ? g.levels.length : 0, geo: g, seed };
 }

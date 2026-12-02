@@ -1,5 +1,8 @@
 // Turn a picture, SVG, DXF drawing or a line of text into a relief height map (dark = raised).
 import { bytesToMap, type HeightMap } from './reliefs';
+import { normaliseLoops, parseDxf as parseDxfExact, parseSvg } from '../cad/vectorImport';
+import type { Loop } from '../cad/curves';
+import { textPath, textVector } from '../cad/textOutline';
 
 const MAX = 768;
 
@@ -96,13 +99,27 @@ export async function fileToMap(file: File, o: ImportOpts): Promise<HeightMap> {
 }
 
 export function textToMap(text: string, font: string, o: ImportOpts): HeightMap {
-  const c = document.createElement('canvas'); const g0 = c.getContext('2d')!;
-  const size = 120; g0.font = `${size}px ${font}`;
-  const w = Math.ceil(g0.measureText(text || ' ').width) + 40;
-  const [W, H] = fit(w, size * 1.4);
-  c.width = W; c.height = H;
+  // the picture preview is drawn from the same glyph outlines the CAD model uses
+  const path = textPath(text || ' ', font), bb = path.getBoundingBox();
+  const pw = Math.max(1, bb.x2 - bb.x1), ph = Math.max(1, bb.y2 - bb.y1), pad = 20, [W, H] = fit(pw + 2 * pad, ph + 2 * pad);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
-  g.fillStyle = '#000'; g.font = `${(size * W) / w}px ${font}`; g.textBaseline = 'middle'; g.textAlign = 'center';
-  g.fillText(text, W / 2, H / 2);
+  const sx = (W - 2 * pad * (W / (pw + 2 * pad))) / pw, sy = (H - 2 * pad * (H / (ph + 2 * pad))) / ph;
+  g.save(); g.translate(pad * (W / (pw + 2 * pad)) - bb.x1 * sx, pad * (H / (ph + 2 * pad)) - bb.y1 * sy); g.scale(sx, sy);
+  g.fillStyle = '#000'; path.fill = '#000'; path.draw(g); g.restore();
   return canvasToMap(c, o.soften);
 }
+
+/** The exact outlines of an SVG or DXF drawing (closed shapes only), scaled to the unit tile; null for bitmaps or when nothing closed was found. */
+export async function fileToVector(file: File): Promise<{ loops: Loop[]; notes: string[] } | null> {
+  const name = file.name.toLowerCase();
+  const isDxf = name.endsWith('.dxf'), isSvg = name.endsWith('.svg') || file.type.includes('svg');
+  if (!isDxf && !isSvg) return null;
+  const raw = isDxf ? parseDxfExact(await file.text()) : parseSvg(await file.text());
+  if (!raw.loops.length) return null;
+  const v = normaliseLoops(raw, isSvg);
+  return { loops: v.loops, notes: v.notes };
+}
+
+/** Exact outlines of a line of text (glyph curves of the bundled font). */
+export const textToVector = (text: string, font: string): { loops: Loop[]; notes: string[] } | null => { const v = textVector(text, font); return v ? { loops: v.loops, notes: v.notes } : null; };
