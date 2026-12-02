@@ -18,7 +18,11 @@ export interface CadFace {
 }
 export interface CadSolid { name: string; part: string; faces: CadFace[] }
 
-const f = (v: number) => { const s = (Math.abs(v) < 1e-12 ? 0 : v).toPrecision(12); return /[.eE]/.test(s) ? (s.includes('e') ? s.replace('e', 'E') : s) : `${s}.`; };
+// 8 significant digits: 0.01 µm on a 100 mm part, ten times finer than the file's own 0.1 µm accuracy value, and about 30 % fewer characters than 12 digits.
+const f = (v: number) => {
+  const s = String(Math.abs(v) < 1e-9 ? 0 : Number(v.toPrecision(8))).replace('e+', 'E').replace('e', 'E');   // shortest form: no trailing zeros
+  return s.includes('E') ? s.replace(/^(-?\d+)E/, '$1.E') : /\./.test(s) ? s : `${s}.`;
+};
 const q = (s: string) => `'${s.replace(/'/g, "''").replace(/[^\x20-\x7e]/g, '_')}'`;
 
 export function writeStep(solids: CadSolid[], base: string): Uint8Array {

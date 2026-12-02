@@ -1058,7 +1058,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       parts ? h('div', { class: 'mxs-row' }, h('label', {}, 'Include'), parts) : null,
       detail ? h('div', { class: 'mxs-row' }, h('label', {}, 'Detail'), detail) : null,
       detail ? h('p', { class: 'mxs-muted mxs-dlg-w' }, detailHint) : null,
-      painted && !['3mf', 'glb', 'dae', 'obj', 'ply'].includes(S.fmt) ? h('p', { class: 'mxs-amber mxs-dlg-w' }, 'This format has no colours. Use 3MF (printing), GLB or DAE (Blender, SketchUp), OBJ or PLY.') : null,
+      painted && !COLOUR_FMTS.includes(S.fmt) && !isCadFormat(S.fmt) ? h('p', { class: 'mxs-amber mxs-dlg-w' }, 'This format has no colours. Use 3MF (printing), FBX, GLB or DAE (Blender, SketchUp), OBJ or PLY.') : null,
       h('div', { class: 'mxs-dlg-foot' }, cancel, exportB)));
   }
   const btn = (label: string, fn: () => void, on = false) => { const b = h('button', { class: `mxs-btn mxs-sm${on ? ' on' : ''}` }, label); b.onclick = fn; return b; };
@@ -1187,7 +1187,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     ['lasso', 'Lasso', 'Draw round an area: selects the visible surface inside it.'],
     ['band', 'Band', 'Drag up or down the piece: selects every line in that height band.'],
   ];
-  const COLOUR_FMTS = ['3mf', 'glb', 'dae', 'obj', 'ply'];
+  const COLOUR_FMTS = ['3mf', 'glb', 'dae', 'fbx', 'obj', 'ply'];
   const colourFmt = () => { if (!COLOUR_FMTS.includes(S.fmt)) S.fmt = '3mf'; };   // painting moves the export to a format that keeps colours, unless one already does
   function renderTools() {
     if (M) {

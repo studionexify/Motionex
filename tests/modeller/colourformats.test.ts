@@ -52,4 +52,14 @@ describe('colour formats', () => {
     const w = weld(cube().soup, cube().slots);
     expect(w.verts.length / 3).toBe(8); expect(w.tris.length / 3).toBe(12); expect(w.slots!.filter((v) => v === 2).length).toBe(2);
   });
+  it('FBX: binary 7.4 header and footer, one material per colour (opened in Blender 5.3 by hand: 3 materials, 140.6 x 185 mm, Z up)', async () => {
+    const f = (await writeModel([cube()], 'fbx', 'c', colours)).data, dv = new DataView(f.buffer, f.byteOffset, f.byteLength);
+    expect(dec.decode(f.subarray(0, 18))).toBe('Kaydara FBX Binary'); expect(dv.getUint32(23, true)).toBe(7400);
+    expect([...f.subarray(f.length - 16)]).toEqual([0xf8, 0x5a, 0x8c, 0x6a, 0xde, 0xf5, 0xd9, 0x7e, 0xec, 0xe9, 0x0c, 0xe3, 0x75, 0x8f, 0x29, 0x0b]);
+    expect(dec.decode(f)).toContain('Colour 2\x00\x01Material');
+  });
+  it('OBJ is written Y up: the design\'s height (z) becomes y', async () => {
+    const o = dec.decode((await writeModel([{ ...cube(), slots: undefined }], 'obj', 'c')).data), ys = [...o.matchAll(/^v \S+ (\S+) \S+$/gm)].map((m) => +m[1]);
+    expect(Math.max(...ys)).toBe(1); expect(Math.min(...ys)).toBe(0);   // the test cube is 1 mm high
+  });
 });

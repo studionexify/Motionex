@@ -11,7 +11,7 @@ export interface Solid {
 }
 /** Filament colours of a painted piece: palette[slot - 1] as '#rrggbb'. */
 export interface ModelColours { palette: string[] }
-export type MeshFormat = 'stl' | 'stl-ascii' | '3mf' | 'obj' | 'ply' | 'amf' | 'glb' | 'dae';
+export type MeshFormat = 'stl' | 'stl-ascii' | '3mf' | 'obj' | 'ply' | 'amf' | 'glb' | 'dae' | 'fbx';
 /** CAD formats hold exact surfaces (B-rep), written from the CAD model, never from triangles. */
 export type CadFormat = 'step';
 export type ModelFormat = MeshFormat | CadFormat;
@@ -25,6 +25,7 @@ export const FORMATS: { id: ModelFormat; label: string; ext: string; hint: strin
   { id: 'amf', label: 'AMF', ext: 'amf', kind: 'mesh', hint: 'Additive Manufacturing File: millimetre units, one object per part.' },
   { id: 'glb', label: 'GLB', ext: 'glb', kind: 'mesh', hint: 'glTF binary with colours (one material per paint colour), in metres, Y up. Opens in Blender, Windows 3D Viewer, web viewers, Unity and Unreal.' },
   { id: 'dae', label: 'DAE', ext: 'dae', kind: 'mesh', hint: 'COLLADA with colours and millimetre units, Z up. Opens in SketchUp, Blender, Fusion and most 3D tools.' },
+  { id: 'fbx', label: 'FBX', ext: 'fbx', kind: 'mesh', hint: 'Autodesk FBX (binary 7.4) with colours, millimetre units, Z up. Opens in Blender, Maya, 3ds Max, Unity, Unreal, Fusion and SketchUp Pro.' },
   { id: 'stl-ascii', label: 'STL (text)', ext: 'stl', kind: 'mesh', hint: 'Human-readable STL. Large files.' },
 ];
 export interface Welded { verts: Float32Array; tris: Uint32Array; /** slot per kept triangle */ slots?: Uint8Array }
@@ -120,13 +121,13 @@ function bySlot(w: Welded): Map<number, number[]> {
 
 export function obj(solids: Solid[], title: string, colours?: ModelColours): Uint8Array {
   const painted = isPainted(solids, colours);
-  const out: string[] = [`# ${title}\n# Modeller · units: millimetres · z up\n`];
+  const out: string[] = [`# ${title}\n# Modeller · units: millimetres · y up (turned from the design's z up)\n`];
   if (painted) out.push(`mtllib ${title}.mtl\n`);
   let base = 1;
   for (const s of solids) {
     const w = weld(s.soup, painted ? s.slots : undefined);
     out.push(`o ${s.name.replace(/\s+/g, '_')}\n`);
-    for (let i = 0; i < w.verts.length; i += 3) out.push(`v ${num(w.verts[i])} ${num(w.verts[i + 1])} ${num(w.verts[i + 2])}\n`);
+    for (let i = 0; i < w.verts.length; i += 3) out.push(`v ${num(w.verts[i])} ${num(w.verts[i + 2])} ${num(-w.verts[i + 1])}\n`);   // OBJ readers assume Y up (Blender, Fusion, Maya, Unity): the design's z up is turned to it
     for (const [slot, list] of bySlot(w)) {
       if (painted) out.push(`usemtl colour_${slot}\n`);
       for (const t of list) out.push(`f ${w.tris[t] + base} ${w.tris[t + 1] + base} ${w.tris[t + 2] + base}\n`);
@@ -306,8 +307,90 @@ export function dae(solids: Solid[], title: string, colours?: ModelColours): Uin
   return enc.encode(out.join(''));
 }
 
+/** Binary FBX 7.4 (the version every importer reads): one mesh per solid, one material per paint colour, millimetres (FBX counts in cm), Z up.
+ *  Arrays are zlib-compressed when the platform can (every browser and worker that runs the Modeller can). */
+export async function fbx(solids: Solid[], title: string, colours?: ModelColours): Promise<Uint8Array> {
+  const painted = isPainted(solids, colours);
+  type P = { t: string; v: unknown };
+  interface N { name: string; props: P[]; kids: N[] }
+  const S = (v: string): P => ({ t: 'S', v }), I = (v: number): P => ({ t: 'I', v }), L = (v: number): P => ({ t: 'L', v }), D = (v: number): P => ({ t: 'D', v }), Dv = (v: Float64Array): P => ({ t: 'd', v }), Iv = (v: Int32Array): P => ({ t: 'i', v });
+  const n = (name: string, props: P[] = [], kids: N[] = []): N => ({ name, props, kids });
+  const p70 = (...rows: P[][]) => n('Properties70', [], rows.map((r) => n('P', r)));
+  const zip = async (b: Uint8Array): Promise<Uint8Array | null> => { if (typeof CompressionStream === 'undefined') return null; try { return new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()); } catch { return null; } };
+  const arr = async (p: P): Promise<{ type: string; head: Uint8Array; body: Uint8Array }> => {
+    const raw = new Uint8Array((p.v as ArrayBufferView).buffer, (p.v as ArrayBufferView).byteOffset, (p.v as ArrayBufferView).byteLength), len = (p.v as Float64Array | Int32Array).length, z = raw.length > 128 ? await zip(raw) : null, body = z && z.length < raw.length ? z : raw;
+    const head = new Uint8Array(12), dv = new DataView(head.buffer); dv.setUint32(0, len, true); dv.setUint32(4, body === raw ? 0 : 1, true); dv.setUint32(8, body.length, true);
+    return { type: p.t, head, body };
+  };
+  const enc2 = new TextEncoder();
+  const chunks: Uint8Array[] = []; let off = 0;
+  const push = (b: Uint8Array) => { chunks.push(b); off += b.length; };
+  const u32 = (v: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); return b; };
+  // a node is written once its properties are encoded; its end offset is then known (children are written after, so they are encoded first)
+  const encode = async (node: N, base: number): Promise<Uint8Array> => {
+    const props: Uint8Array[] = [];
+    for (const p of node.props) {
+      if (p.t === 'S') { const b = enc2.encode(p.v as string); props.push(Uint8Array.of(83), u32(b.length), b); }
+      else if (p.t === 'R') { const b = p.v as Uint8Array; props.push(Uint8Array.of(82), u32(b.length), b); }
+      else if (p.t === 'I') { const b = new Uint8Array(5); b[0] = 73; new DataView(b.buffer).setInt32(1, p.v as number, true); props.push(b); }
+      else if (p.t === 'L') { const b = new Uint8Array(9); b[0] = 76; new DataView(b.buffer).setBigInt64(1, BigInt(p.v as number), true); props.push(b); }
+      else if (p.t === 'C') props.push(Uint8Array.of(67, p.v as number));
+      else if (p.t === 'D') { const b = new Uint8Array(9); b[0] = 68; new DataView(b.buffer).setFloat64(1, p.v as number, true); props.push(b); }
+      else { const a = await arr(p); props.push(Uint8Array.of(a.type.charCodeAt(0)), a.head, a.body); }
+    }
+    const name = enc2.encode(node.name), plen = props.reduce((a, b) => a + b.length, 0), headLen = 13 + name.length + plen;
+    const kidBytes: Uint8Array[] = []; let kp = base + headLen;
+    for (const k of node.kids) { const kb = await encode(k, kp); kidBytes.push(kb); kp += kb.length; }
+    if (node.kids.length) { kidBytes.push(new Uint8Array(13)); kp += 13; }
+    const out = new Uint8Array(kp - base), dv = new DataView(out.buffer);
+    dv.setUint32(0, kp, true); dv.setUint32(4, node.props.length, true); dv.setUint32(8, plen, true); out[12] = name.length; out.set(name, 13);
+    let o = 13 + name.length; for (const b of props) { out.set(b, o); o += b.length; } for (const b of kidBytes) { out.set(b, o); o += b.length; }
+    return out;
+  };
+
+  const used = new Set<number>(); const welded = solids.map((s) => weld(s.soup, painted ? s.slots : undefined));
+  for (const w of welded) for (const k of bySlot(w).keys()) used.add(k);
+  const slotList = [...used].sort((a, b) => a - b), matIndex = new Map(slotList.map((k, i) => [k, i]));
+  let id = 1000; const next = () => ++id;
+  const objects: N[] = [], conns: N[] = [], matId = new Map<number, number>();
+  for (const k of slotList) {
+    const mid = next(), [r, g, b] = slotColour(colours, k).map((v) => v / 255); matId.set(k, mid);
+    objects.push(n('Material', [L(mid), S(`${painted ? `Colour ${k}` : 'Body'}\x00\x01Material`), S('')], [n('Version', [I(102)]), n('ShadingModel', [S('phong')]), n('MultiLayer', [I(0)]), p70([S('DiffuseColor'), S('Color'), S(''), S('A'), D(r), D(g), D(b)], [S('Diffuse'), S('Vector3D'), S('Vector'), S(''), D(r), D(g), D(b)], [S('SpecularFactor'), S('Number'), S(''), S('A'), D(0.1)], [S('Shininess'), S('Number'), S(''), S('A'), D(20)])]));
+  }
+  welded.forEach((w, i) => {
+    const gid = next(), mid = next(), nm = solids[i].name.replace(/[^\x20-\x7e]/g, '_'), nv = w.verts.length / 3, verts = new Float64Array(nv * 3); for (let k = 0; k < verts.length; k++) verts[k] = w.verts[k];
+    const idx = new Int32Array(w.tris.length), mats = new Int32Array(w.tris.length / 3);
+    for (let t = 0; t < w.tris.length; t += 3) { idx[t] = w.tris[t]; idx[t + 1] = w.tris[t + 1]; idx[t + 2] = -w.tris[t + 2] - 1; mats[t / 3] = matIndex.get(w.slots?.[t / 3] ?? 1) ?? 0; }
+    objects.push(n('Geometry', [L(gid), S(`${nm}\x00\x01Geometry`), S('Mesh')], [n('Properties70'), n('GeometryVersion', [I(124)]), n('Vertices', [Dv(verts)]), n('PolygonVertexIndex', [Iv(idx)]),
+      n('LayerElementMaterial', [I(0)], [n('Version', [I(101)]), n('Name', [S('')]), n('MappingInformationType', [S('ByPolygon')]), n('ReferenceInformationType', [S('IndexToDirect')]), n('Materials', [Iv(mats)])]),
+      n('Layer', [I(0)], [n('Version', [I(100)]), n('LayerElement', [], [n('Type', [S('LayerElementMaterial')]), n('TypedIndex', [I(0)])])])]));
+    objects.push(n('Model', [L(mid), S(`${nm}\x00\x01Model`), S('Mesh')], [n('Version', [I(232)]), p70([S('InheritType'), S('enum'), S(''), S(''), I(1)], [S('DefaultAttributeIndex'), S('int'), S('Integer'), S(''), I(0)]), n('Shading', [{ t: 'C', v: 1 } as P]), n('Culling', [S('CullingOff')])]));
+    conns.push(n('C', [S('OO'), L(mid), L(0)]), n('C', [S('OO'), L(gid), L(mid)]));
+    for (const k of slotList) conns.push(n('C', [S('OO'), L(matId.get(k)!), L(mid)]));   // every model lists every material, so the per-polygon index means the same everywhere
+  });
+  const props7 = (...r: P[][]) => p70(...r);
+  const top: N[] = [
+    n('FBXHeaderExtension', [], [n('FBXHeaderVersion', [I(1003)]), n('FBXVersion', [I(7400)]), n('Creator', [S(`Modeller: ${title}`)])]),
+    n('FileId', [{ t: 'R', v: Uint8Array.from([0x28, 0xb3, 0x2a, 0xeb, 0xb6, 0x24, 0xcc, 0xc2, 0xbf, 0xc8, 0xb0, 0x2a, 0xa9, 0x2b, 0xfc, 0xf1]) }]),
+    n('CreationTime', [S('1970-01-01 10:00:00:000')]), n('Creator', [S('Modeller')]),
+    n('GlobalSettings', [], [n('Version', [I(1000)]), props7([S('UpAxis'), S('int'), S('Integer'), S(''), I(2)], [S('UpAxisSign'), S('int'), S('Integer'), S(''), I(1)], [S('FrontAxis'), S('int'), S('Integer'), S(''), I(1)], [S('FrontAxisSign'), S('int'), S('Integer'), S(''), I(-1)], [S('CoordAxis'), S('int'), S('Integer'), S(''), I(0)], [S('CoordAxisSign'), S('int'), S('Integer'), S(''), I(1)], [S('UnitScaleFactor'), S('double'), S('Number'), S(''), D(0.1)], [S('OriginalUnitScaleFactor'), S('double'), S('Number'), S(''), D(0.1)])]),
+    n('Documents', [], [n('Count', [I(1)]), n('Document', [L(next()), S('Scene'), S('Scene')], [props7([S('SourceObject'), S('object'), S(''), S('')], [S('ActiveAnimStackName'), S('KString'), S(''), S(''), S('')]), n('RootNode', [L(0)])])]),
+    n('References'),
+    n('Definitions', [], [n('Version', [I(100)]), n('Count', [I(1 + objects.length)]), n('ObjectType', [S('GlobalSettings')], [n('Count', [I(1)])]), n('ObjectType', [S('Model')], [n('Count', [I(solids.length)])]), n('ObjectType', [S('Geometry')], [n('Count', [I(solids.length)])]), n('ObjectType', [S('Material')], [n('Count', [I(slotList.length)])])]),
+    n('Objects', [], objects), n('Connections', [], conns), n('Takes', [], [n('Current', [S('')])]),
+  ];
+  push(enc2.encode('Kaydara FBX Binary  \x00')); push(Uint8Array.of(0x1a, 0x00)); push(u32(7400));
+  for (const t of top) push(await encode(t, off));
+  push(new Uint8Array(13));
+  push(Uint8Array.from([0xfa, 0xbc, 0xab, 0x09, 0xd0, 0xc8, 0xd4, 0x66, 0xb1, 0x76, 0xfb, 0x83, 0x1c, 0xf7, 0x26, 0x7e])); push(new Uint8Array(4));
+  let pad = ((off + 15) & -16) - off; if (pad === 0) pad = 16; push(new Uint8Array(pad)); push(u32(7400)); push(new Uint8Array(120));
+  push(Uint8Array.from([0xf8, 0x5a, 0x8c, 0x6a, 0xde, 0xf5, 0xd9, 0x7e, 0xec, 0xe9, 0x0c, 0xe3, 0x75, 0x8f, 0x29, 0x0b]));
+  const out = new Uint8Array(off); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+
 export interface ExportFile { name: string; data: Uint8Array; mime: string }
-const MIME: Record<MeshFormat, string> = { glb: 'model/gltf-binary', dae: 'model/vnd.collada+xml', stl: 'model/stl', 'stl-ascii': 'model/stl', '3mf': 'model/3mf', obj: 'text/plain', ply: 'application/octet-stream', amf: 'application/xml' };
+const MIME: Record<MeshFormat, string> = { fbx: 'application/octet-stream', glb: 'model/gltf-binary', dae: 'model/vnd.collada+xml', stl: 'model/stl', 'stl-ascii': 'model/stl', '3mf': 'model/3mf', obj: 'text/plain', ply: 'application/octet-stream', amf: 'application/xml' };
 /** Write the solids in a format. `base` is the file name without extension. */
 export async function writeModel(solids: Solid[], fmt: MeshFormat, base: string, colours?: ModelColours): Promise<ExportFile> {
   const ext = FORMATS.find((f) => f.id === fmt)!.ext;
@@ -315,7 +398,7 @@ export async function writeModel(solids: Solid[], fmt: MeshFormat, base: string,
     const z = new JSZip(); z.file(`${base}.obj`, obj(solids, base, colours)); z.file(`${base}.mtl`, mtl(solids, colours!));
     return { name: `${base}-obj.zip`, data: await z.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } }), mime: 'application/zip' };
   }
-  const data = fmt === 'stl' ? stlBinary(merged(solids)) : fmt === 'stl-ascii' ? stlAscii(solids) : fmt === '3mf' ? await threeMF(solids, base, colours) : fmt === 'obj' ? obj(solids, base) : fmt === 'ply' ? ply(solids, colours) : fmt === 'glb' ? glb(solids, base, colours) : fmt === 'dae' ? dae(solids, base, colours) : await zipAmf(amf(solids, base), base);
+  const data = fmt === 'stl' ? stlBinary(merged(solids)) : fmt === 'stl-ascii' ? stlAscii(solids) : fmt === '3mf' ? await threeMF(solids, base, colours) : fmt === 'obj' ? obj(solids, base) : fmt === 'ply' ? ply(solids, colours) : fmt === 'glb' ? glb(solids, base, colours) : fmt === 'fbx' ? await fbx(solids, base, colours) : fmt === 'dae' ? dae(solids, base, colours) : await zipAmf(amf(solids, base), base);
   return { name: `${base}.${ext}`, data, mime: MIME[fmt] };
 }
 

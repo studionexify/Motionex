@@ -67,6 +67,8 @@ describe('modeller STEP (CAD)', () => {
     ['teeth', (d) => { d.section = 'teeth'; d.sides = 12; }, 0.02],
     ['flower narrow top', (d) => { d.section = 'flower'; d.sides = 6; d.narrowTop = 0.3; }, 0.02],
     ['squircle', (d) => { d.section = 'square'; d.depth = 0.4; }, 0.02],
+    ['wall profile thick base', (d) => { d.wallProfile = [{ t: 0, w: d.wall * 2.5 }, { t: 0.4, w: d.wall }, { t: 1, w: d.wall * 0.8 }]; d.floorThickness = 4; }, 0.02],
+    ['wall profile on a ribbed twisted star', (d) => { d.section = 'star'; d.sides = 7; d.twist = 60; d.relief = { ...d.relief, kind: 'ribbed', count: 28, depth: 1.2 }; d.wallProfile = [{ t: 0, w: 3 }, { t: 0.6, w: 1.6 }, { t: 1, w: 2.4 }]; }, 0.05],
     ['ribbed', (d) => { d.relief = { ...d.relief, kind: 'ribbed', count: 40, depth: 1.5 }; }, 0.05],
     ['wavy inside+outside', (d) => { d.relief = { ...d.relief, kind: 'wavy', count: 12, depth: 3, side: 'both' }; }, 0.05],
     ['bubbles', (d) => { d.relief = { ...d.relief, kind: 'bubbles', count: 18, depth: 2.5 }; }, 0.05, 0.003],
