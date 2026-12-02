@@ -1210,7 +1210,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         P.palette.forEach((c, i) => { const b = h('button', { class: `mxs-slot${brushSlot === i + 1 ? ' on' : ''}`, style: `background:${c}`, title: i === 0 ? 'Colour 1: the body colour (paints over to erase)' : `Colour ${i + 1}`, 'aria-label': `Brush colour ${i + 1}` }); b.onclick = () => { brushSlot = i + 1; renderTools(); }; toolBar.append(b); });
         const TOOLS: [PaintTool, string, string][] = [['circle', 'Circle', 'A round dab that follows the surface'], ['sphere', 'Sphere', 'A 3D ball: also paints surfaces behind the one you click'], ['point', 'Fine point', 'A very small dab for exact detail'], ['height', 'Height range', 'Click to colour a band of the piece'], ['fill', 'Fill', 'Colour a connected area'], ['face', 'CAD face', 'Click a face of the exact model: the whole face takes the colour, and it stays the same face in every export']];
         toolBar.append(h('span', { class: 'mxs-tsep' }));
-        for (const [id, label, tip] of TOOLS) { const bt = h('button', { class: `mxs-btn mxs-sm${paintTool === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintTool === id) }, label); bt.onclick = () => { paintTool = id; renderTools(); }; toolBar.append(bt); }
+        for (const [id, label, tip] of TOOLS) { const bt = h('button', { class: `mxs-btn mxs-sm${paintTool === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintTool === id) }, label); bt.onclick = () => { paintTool = id; if (id === 'face' && !view.actualOn()) view.showActual(); renderTools(); }; toolBar.append(bt); }
         const slider = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, unit: string, shortLabel = '') => {
           const r = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(get()), 'aria-label': label, title: label }) as HTMLInputElement, l = h('span', { class: 'mxs-tlbl' }, `${r.value}${unit}`);
           r.oninput = () => { set(+r.value); l.textContent = `${r.value}${unit}`; }; toolBar.append(h('span', { class: 'mxs-tsep' }), h('span', { class: 'mxs-tlbl' }, shortLabel), r, l);
@@ -1314,7 +1314,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     }
     if (paintTool === 'face') {   // CAD face: a whole B-rep face, the same one in the view and in every export (vase family; the exact model must be showing)
       const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
-      const id = view.faceIdOf(hit.tri); if (id === null) { toast('CAD faces are available once the exact model has built (vase, pendant, shade, bowl).'); return; }
+      const id = view.faceIdOf(hit.tri); if (id === null) { if (!view.actualOn()) view.showActual(); toast('Building the exact model: click the face again when it appears. (CAD faces: vase, pendant, shade, bowl.)'); return; }
       let fr = P.regions[P.regions.length - 1];
       if (fr && fr.kind === 'cadface' && fr.faces!.includes(id)) fr.faces = fr.faces!.filter((x) => x !== id);   // a second click on a face takes it back
       else { if (!fr || fr.kind !== 'cadface' || fr.slot !== brushSlot || !fr.on) { fr = { ...newRegion('cadface', S.design, brushSlot) }; P.regions.push(fr); } fr.faces!.push(id); }
