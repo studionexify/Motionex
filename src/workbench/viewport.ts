@@ -340,7 +340,8 @@ export class StudioView {
     return new Promise((ok, no) => { w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.stl); else no(new Error(e.data.error)); }; w.postMessage({ id, kind: 'stl', design: JSON.parse(JSON.stringify(d)) }); });
   }
   /** Model file (STEP, STL, 3MF, OBJ, PLY, AMF). The kernel worker that built the view is reused when it is idle (nothing restarts, solids are cached). */
-  exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all', detail: ExportDetail = 'standard'): Promise<ExportFile> {
+  exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all', detail: ExportDetail = 'standard', strict = false): Promise<ExportFile> {
+    if (strict && (!this.meshWorker || !this.cadAvail())) return Promise.reject(new Error('The CAD kernel is not available, so nothing was exported. Reload the page and try again.'));
     if (!this.meshWorker) return isCadFormat(format) ? Promise.resolve({ name: `${base}.step`, data: writeStep(cadSolids(d, scope), base), mime: 'model/step' }) : writeModel(exportSolids(d, scope), format, base, d.paint ? { palette: d.paint.palette } : undefined);
     const wantsKernel = this.cadAvail();
     const reuse = wantsKernel && !!this.cadWorker && this.cadState === 'ready' && !this.cadBusy;
@@ -360,21 +361,21 @@ export class StudioView {
         no(new Error('Export cancelled'));
       };
       w.onerror = (e) => end(new Error(e.message || 'Export failed'));
-      const send = () => w.postMessage({ id: -1, kind: 'file', design: JSON.parse(JSON.stringify(d)), format, base, scope, detail });
+      const send = () => w.postMessage({ id: -1, kind: 'file', design: JSON.parse(JSON.stringify(d)), format, base, scope, detail, strict });
       w.onmessage = (e) => {
         const m = e.data;
         if (m?.kind === 'progress') { this.onProgress?.({ job: 'export', label: m.label, overall: m.overall }); return; }
-        if (m?.kind === 'init') { if (!m.ok) this.cadState = 'failed'; send(); return; }   // (this worker is the export's own: it does not make the build worker ready)
+        if (m?.kind === 'init') { if (!m.ok) { this.cadState = 'failed'; if (strict) { end(new Error('The CAD kernel did not start, so nothing was exported.')); return; } } send(); return; }   // (this worker is the export's own: it does not make the build worker ready)
         if (m?.ok && m.file) end(undefined, m.file); else end(new Error(m?.error ?? 'Export failed'));
       };
       this.onProgress?.({ job: 'export', label: 'Preparing the export', overall: 0 });
       if (!wantsKernel || reuse) { send(); return; }
       // a fresh worker: start the kernel in it first
       void (this.cadBytes ? Promise.resolve(this.cadBytes) : this.cadWasm!()).then((b) => {
-        if (!b) { send(); return; }
+        if (!b) { if (strict) end(new Error('The CAD kernel data is missing, so nothing was exported.')); else send(); return; }
         this.cadBytes = b; this.onProgress?.({ job: 'export', label: 'Starting the CAD kernel', overall: -1 });
         w.postMessage({ id: -6, kind: 'init', wasm: b.slice(0) });
-      }).catch(() => send());
+      }).catch((e) => { if (strict) end(new Error(`The CAD kernel could not start (${(e as Error)?.message ?? e}), so nothing was exported.`)); else send(); });
     });
   }
   /** Stop what is running: an export, or the exact build (the previous model stays; `rebuild()` tries again). */

@@ -564,7 +564,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (M) closeExport();
     exportB.disabled = true; const label = M ? 'Download' : 'Export model (STL)'; exportB.lastChild!.textContent = M ? 'Preparing…' : 'Preparing STL…';
     const work = M
-      ? view.exportFile(JSON.parse(JSON.stringify(S.design)), S.fmt, fileBase(), S.design.family === 'coaster' ? S.scope : 'all', S.detail).then((f) => { if (!isCadFormat(S.fmt) && f.data.length > 100 * 1048576) toast(`${f.name} is ${Math.round(f.data.length / 1048576)} MB: slicers may be slow. Choose Fast detail for a lighter file.`); return saveOut(exportB, f.name, f.data); })
+      ? view.exportFile(JSON.parse(JSON.stringify(S.design)), S.fmt, fileBase(), S.design.family === 'coaster' ? S.scope : 'all', S.detail, true).then((f) => { if (!isCadFormat(S.fmt) && f.data.length > 100 * 1048576) toast(`${f.name} is ${Math.round(f.data.length / 1048576)} MB: slicers may be slow. Choose Fast detail for a lighter file.`); return saveOut(exportB, f.name, f.data); })
       : view.exportStl(JSON.parse(JSON.stringify(S.design))).then((stl) => saveOut(exportB, `${fileBase()}.stl`, new Uint8Array(stl)));
     void work.catch((e) => { const m = /cancelled/i.test(String((e as Error).message)) ? 'Export cancelled' : `Export failed: ${String((e as Error).message)}`; flash(exportB, m); if (M) toast(m); })
       .finally(() => { exportB.disabled = false; setTimeout(() => { exportB.textContent = ''; exportB.append(icon('export'), label ?? 'Download'); }, 1500); });

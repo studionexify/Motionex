@@ -11,10 +11,16 @@ import type { ExportDetail } from '../cad/coasterMesh';
 let K: Kernel | null = null;
 let curId = 0;
 setProgressSink((label, overall) => (self as any).postMessage({ kind: 'progress', id: curId, label, overall }));
-self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope; detail?: ExportDetail }>) => {
+self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope; detail?: ExportDetail; strict?: boolean }>) => {
   const { id, kind, design, quality = 'view', key = '' } = e.data;
   curId = id;
   try {
+    // Modeller exports must come from the B-rep: with no kernel, or a design the kernel cannot build, say so instead of writing a plain mesh.
+    if (kind === 'file' && e.data.strict) {
+      if (!K) throw new Error('The CAD kernel is not ready, so nothing was exported. Wait for it to start and export again.');
+      const why = isRevolved(design) ? relieflistAllowed(design) : cadUnsupported(K, design);
+      if (why) throw new Error(`Not exported, because it cannot be built as exact CAD: ${why}`);
+    }
     if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
     if (kind === 'cad') {
       if (!K) throw new Error('CAD kernel not loaded');
