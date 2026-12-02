@@ -4,6 +4,8 @@ import JSZip from 'jszip';
 import { mountStudio } from '../src/workbench/studio';
 import MeshWorker from '../src/workbench/mesh.worker?worker&inline';
 import '../src/workbench/studio.css';
+import { idb } from './idb';
+import { startPwa } from './pwa';
 
 type Downloads = { save(o: { filename: string; data: Blob | Uint8Array | ArrayBuffer }): Promise<unknown> };
 const claude = (window as unknown as { claude?: { use(n: string): Promise<unknown> } }).claude;
@@ -28,10 +30,10 @@ async function save(name: string, data: Uint8Array) {
   catch (e) { if ((e as { code?: string })?.code === 'declined') throw Object.assign(new Error('declined'), { code: 'declined' }); throw e; }
 }
 
-const mem = new Map<string, unknown>();
 mountStudio(document.getElementById('app')!, {
   mode: 'modeller',
   save,
   meshWorker: () => new MeshWorker(),
-  storage: { async get<T>(k: string) { return mem.get(k) as T | undefined; }, async set(k: string, v: unknown) { mem.set(k, v); } },
+  storage: idb,
 });
+startPwa();

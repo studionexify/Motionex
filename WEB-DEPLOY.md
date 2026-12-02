@@ -95,3 +95,19 @@ Start it automatically (pick one):
 - **Storage**: designs and settings stay in the browser on each computer (library in IndexedDB). Clearing site data deletes them; use Export STL / G-code for anything you want to keep elsewhere.
 - **Security**: the bridge only listens on `127.0.0.1`, only accepts the Motionex site's origin, and only after pairing. Bambu access codes and API keys are encrypted (AES-256-GCM) in `~/.motionex-bridge/devices.json`; the key is in `secret.key` next to it (user-only) and is bound to this user and computer.
 - **USB printers** connect straight from Chrome/Edge (Web Serial) without the bridge.
+
+## Modeller as an installable, offline app (PWA)
+
+Modeller (`modeller/`) builds to a static, installable web app that runs on the visitor's own device and works offline once opened.
+
+```bash
+npm run build:modeller:pwa
+```
+
+This writes `dist-modeller-pwa/`: `index.html` (the whole app inline), `manifest.webmanifest`, `sw.js` (service worker) and `icons/`.
+Host it as static files on your own domain over HTTPS (Cloudflare Pages: build command `npm ci && npm run build:modeller:pwa`, output directory `dist-modeller-pwa`).
+
+- First visit needs internet; after that it opens offline, shows an "Offline ready" pill, and offers **Install app**.
+- A new build installs in the background and asks the user to reload ("A new version of Modeller is ready").
+- Designs are saved in the browser's IndexedDB (persistent storage is requested); Library has **Back up library / Restore from file**.
+- Service workers do not run inside the claude.ai artifact, so the artifact build (`npm run build:modeller` → `dist-modeller/modeller.html`) is online-only.

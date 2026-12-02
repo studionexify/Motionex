@@ -21,7 +21,8 @@
     "dev:web": "vite -c vite.web.config.ts",
     "bridge": "npm run build:bridge && node dist-bridge/motionex-bridge.cjs",
     "build:modeller": "vite build -c vite.modeller.config.ts && node scripts/inline-modeller.mjs",
-    "dev:modeller": "vite -c vite.modeller.config.ts"
+    "dev:modeller": "vite -c vite.modeller.config.ts",
+    "build:modeller:pwa": "npm run build:modeller && node scripts/build-modeller-pwa.mjs"
   },
   "build": {
     "appId": "com.motionex.app",

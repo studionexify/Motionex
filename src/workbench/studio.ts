@@ -1301,7 +1301,23 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         const del = h('button', { class: 'mxs-btn mxs-sm' }, 'Delete'); del.onclick = async () => { await libSet((await libGet()).filter((x) => x.id !== p.id)); renderPage(); };
         grid.append(h('div', { class: 'mxs-card' }, c, h('b', {}, p.name), h('small', {}, `${p.design.family} · ${new Date(p.at).toLocaleDateString()}`), h('div', { class: 'mxs-btnrow' }, open, del)));
       }
-      page.append(h('h2', {}, 'Library'), h('p', { class: 'mxs-hint' }, 'Pieces are saved in this browser, on this computer.'), grid);
+      const backup = M ? (() => {
+        const out = h('button', { class: 'mxs-btn mxs-sm' }, icon('export', 13), 'Back up library');
+        out.onclick = async () => { const l = await libGet(); void saveOut(out, `modeller-library-${new Date().toISOString().slice(0, 10)}.json`, new TextEncoder().encode(JSON.stringify({ app: 'motionex-modeller', version: 1, pieces: l }))); };
+        const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Restore library file' }) as HTMLInputElement;
+        const inn = h('button', { class: 'mxs-btn mxs-sm' }, 'Restore from file'); inn.onclick = () => file.click();
+        file.onchange = async () => {
+          const f = file.files?.[0]; if (!f) return;
+          try {
+            const j = JSON.parse(await f.text()) as { app?: string; pieces?: Saved[] };
+            if (j.app !== 'motionex-modeller' || !Array.isArray(j.pieces)) throw new Error('not a Modeller backup');
+            const have = await libGet(), ids = new Set(j.pieces.map((x) => x.id));
+            await libSet([...j.pieces, ...have.filter((x) => !ids.has(x.id))].slice(0, 500)); renderPage();
+          } catch { flash(inn, 'Not a Modeller backup'); }
+        };
+        return h('div', { class: 'mxs-btnrow' }, out, inn, file);
+      })() : null;
+      page.append(h('h2', {}, 'Library'), h('p', { class: 'mxs-hint' }, M ? 'Pieces are saved in this browser, on this computer, and work offline. Back them up to a file to move them or keep a copy.' : 'Pieces are saved in this browser, on this computer.'), ...(backup ? [backup] : []), grid);
       });
     } else if (S.rail === 'printers') {
       page.append(h('h2', {}, 'Printers'));
