@@ -930,7 +930,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function paintPanel() {
     const d = D(); let P = d.paint;
     if (!P) { P = d.paint = defaultPaint(); P.palette[0] = S.color; }
-    const ch = () => { if (paintActive(d)) S.fmt = '3mf'; changed(true); };
+    const ch = () => { if (paintActive(d)) colourFmt(); changed(true); };
     const redo = () => { ch(); renderPanel(); };
     const pal = h('div', { class: 'mxs-pal' });
     P.palette.forEach((c, i) => {
@@ -955,7 +955,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const parts: [string, string][] = d.family === 'coaster' && d.coaster ? [['plates', 'All plates'], ...(d.coaster.caseOn ? [['case', 'Case'] as [string, string]] : []), ...Array.from({ length: d.coaster.count }, (_, k) => [`plate-${k + 1}`, `Plate ${k + 1}`] as [string, string])] : [];
     const FACES: [PaintFace, string][] = [['outer', 'Outside wall'], ['inner', 'Inside wall'], ['top', 'Top / rim'], ['bottom', 'Bottom / base']];
     const list = h('div', { class: 'mxs-regions' });
-    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part', brush: 'Brush' };
+    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part', brush: 'Brush', fill: 'Fill' };
     const unit = d.family === 'coaster' && d.coaster ? d.coaster.thickness : d.height;
     P.regions.forEach((r: PaintRegion, i: number) => {
       const on = toggle(() => r.on, (v) => (r.on = v), ch);
@@ -969,6 +969,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       if (r.kind === 'stripes') body.push(row('Stripes', num(() => r.count ?? 12, (v) => (r.count = Math.round(v)), 1, 96, 1, '', ch)), row('Stripe width', num(() => (r.duty ?? 0.5) * 100, (v) => (r.duty = v / 100), 5, 95, 1, '%', ch)), row('Turn', num(() => r.phase ?? 0, (v) => (r.phase = v), 0, 360, 1, '°', ch)), d.family !== 'coaster' && d.twist ? row('Follow twist', toggle(() => !!r.follow, (v) => (r.follow = v), ch)) : null);
       if (r.kind === 'face') body.push(row('Face', select(FACES, () => r.face ?? 'outer', (v) => (r.face = v), ch)));
       if (r.kind === 'relief') body.push(row('Which part of the relief', select<'raised' | 'recessed'>([['raised', 'Raised'], ['recessed', 'Carved in']], () => r.relief ?? 'raised', (v) => (r.relief = v), ch)));
+      if (r.kind === 'fill') body.push(h('p', { class: 'mxs-hint mxs-keep' }, `${r.strokes?.length ?? 0} fill${r.strokes?.length === 1 ? '' : 's'}. Use Fill in the brush tool bar, then click a surface.`));
       if (r.kind === 'brush') body.push(h('p', { class: 'mxs-hint mxs-keep' }, `${r.strokes?.length ?? 0} stroke${r.strokes?.length === 1 ? '' : 's'} painted by hand. Paint more with the brush tool on the model.`));
       if (r.kind === 'part') body.push(row('Part', select(parts, () => r.part ?? 'plates', (v) => (r.part = v), ch)));
       const card = h('div', { class: `mxs-region${r.on ? '' : ' off'}` }, h('div', { class: 'mxs-region-h' }, on, h('b', {}, TITLE[r.kind]), h('span', { class: 'mxs-grow' }), ibtn('chev', 'Move up', () => move(-1)), ibtn('chev', 'Move down', () => move(1)), del), ...body);
@@ -1151,6 +1152,9 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     ['band', 'Band', 'Drag up or down the piece: selects every line in that height band.'],
   ];
   let brushSlot = 2;
+  let fillOn = false, fillAngle = 30;   // Modeller bucket fill: on, and the sharpest edge (degrees) it will not cross
+  const COLOUR_FMTS = ['3mf', 'glb', 'dae', 'obj', 'ply'];
+  const colourFmt = () => { if (!COLOUR_FMTS.includes(S.fmt)) S.fmt = '3mf'; };   // painting moves the export to a format that keeps colours, unless one already does
   function renderTools() {
     if (M) {
       const show = S.rail === 'studio' && S.designTab === 'look';
@@ -1167,10 +1171,12 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         if (brushSlot > P.palette.length) brushSlot = Math.min(2, P.palette.length);
         toolBar.append(h('span', { class: 'mxs-tsep' }));
         P.palette.forEach((c, i) => { const b = h('button', { class: `mxs-slot${brushSlot === i + 1 ? ' on' : ''}`, style: `background:${c}`, title: i === 0 ? 'Colour 1: the body colour (paints over to erase)' : `Colour ${i + 1}`, 'aria-label': `Brush colour ${i + 1}` }); b.onclick = () => { brushSlot = i + 1; renderTools(); }; toolBar.append(b); });
-        const r = h('input', { type: 'range', min: '1', max: '40', step: '0.5', value: String(S.brushR), 'aria-label': 'Brush size', title: 'Brush size (mm)' }) as HTMLInputElement;
-        const lbl = h('span', { class: 'mxs-tlbl' }, `${S.brushR} mm`);
-        r.oninput = () => { S.brushR = +r.value; lbl.textContent = `${S.brushR} mm`; };
-        toolBar.append(h('span', { class: 'mxs-tsep' }), r, lbl);
+        const fill = h('button', { class: `mxs-btn mxs-sm${fillOn ? ' mxs-accent' : ''}`, title: 'Bucket fill: click a surface to colour all of it up to the next sharp edge' }, icon('brush', 12), 'Fill'); fill.onclick = () => { fillOn = !fillOn; renderTools(); };
+        const unitT = fillOn ? '°' : ' mm';
+        const r = h('input', { type: 'range', min: fillOn ? '5' : '1', max: fillOn ? '90' : '40', step: fillOn ? '1' : '0.5', value: String(fillOn ? fillAngle : S.brushR), 'aria-label': fillOn ? 'Fill stops at edges sharper than' : 'Brush size', title: fillOn ? 'Fill stops at edges sharper than (degrees)' : 'Brush size (mm)' }) as HTMLInputElement;
+        const lbl = h('span', { class: 'mxs-tlbl' }, `${r.value}${unitT}`);
+        r.oninput = () => { if (fillOn) fillAngle = +r.value; else S.brushR = +r.value; lbl.textContent = `${r.value}${unitT}`; };
+        toolBar.append(h('span', { class: 'mxs-tsep' }), fill, r, lbl);
       }
       return;
     }
@@ -1244,6 +1250,14 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (!brushOn() || e.button !== 0 || !e.isPrimary) return;
     const P = (S.design.paint ??= defaultPaint());
     if (brushSlot > P.palette.length) brushSlot = 1;
+    if (fillOn) {   // bucket fill: one click stores a seed; every mesh (view, export) floods from it to the same edges
+      const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
+      let fr = P.regions[P.regions.length - 1];
+      if (!fr || fr.kind !== 'fill' || fr.slot !== brushSlot || !fr.on) { fr = { ...newRegion('fill', S.design, brushSlot) }; P.regions.push(fr); }
+      const q = (v: number) => Math.round(v * 100) / 100;
+      fr.strokes!.push({ r: fillAngle, part: hit.part, p: [q(hit.p[0]), q(hit.p[1]), q(hit.p[2]), q(hit.n[0]), q(hit.n[1]), q(hit.n[2])] });
+      colourFmt(); changed(true); renderPanel(); return;
+    }
     let region = P.regions[P.regions.length - 1];
     if (!region || region.kind !== 'brush' || region.slot !== brushSlot || !region.on) { region = { ...newRegion('brush', S.design, brushSlot) }; P.regions.push(region); }
     const stroke = { r: S.brushR, part: 'piece', p: [] as number[] };
@@ -1256,7 +1270,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (!mStroke) return;
     const { region, stroke } = mStroke; mStroke = null;
     if (!stroke.p.length) { region.strokes = region.strokes!.filter((s) => s !== stroke); if (!region.strokes.length) S.design.paint!.regions = S.design.paint!.regions.filter((r) => r !== region); return; }
-    S.fmt = '3mf'; changed(true); renderPanel();
+    colourFmt(); changed(true); renderPanel();
   };
   view.canvas.addEventListener('pointerup', endStroke); view.canvas.addEventListener('pointercancel', endStroke);
   let drag: { tool: Tool; x: number; y: number; neg: boolean; pts: [number, number][]; z0?: number; band?: number; last?: [number, number] } | null = null;

@@ -29,9 +29,8 @@ export const FORMATS: { id: ModelFormat; label: string; ext: string; hint: strin
 ];
 export interface Welded { verts: Float32Array; tris: Uint32Array; /** slot per kept triangle */ slots?: Uint8Array }
 
-/** Merge corners that sit at the same point (within 0.1 µm) and drop zero-area triangles. */
-export function weld(soup: Float32Array, slots?: Uint8Array): Welded {
-  // Open-addressing hash on the quantised corner, typed arrays only: a string-keyed Map ran out of memory at a few million corners.
+/** Corner ids of a triangle soup: corners at the same point (within 0.1 µm) share an id. Typed arrays only: a string-keyed Map ran out of memory at a few million corners. */
+export function weldIds(soup: Float32Array): { ids: Uint32Array; verts: Float32Array } {
   const n = soup.length / 3, Q = 1e4;
   let cap = 16; while (cap < n * 2) cap *= 2;
   const mask = cap - 1, table = new Int32Array(cap).fill(-1), ids = new Uint32Array(n), q = new Int32Array(n * 3), out = new Float32Array(n * 3);
@@ -43,10 +42,16 @@ export function weld(soup: Float32Array, slots?: Uint8Array): Welded {
     if (id === -1) { id = nu++; table[h] = id; q[id * 3] = qx; q[id * 3 + 1] = qy; q[id * 3 + 2] = qz; out[id * 3] = x; out[id * 3 + 1] = y; out[id * 3 + 2] = z; }
     ids[k] = id;
   }
+  return { ids, verts: out.slice(0, nu * 3) };
+}
+
+/** Merge corners that sit at the same point (within 0.1 µm) and drop zero-area triangles. */
+export function weld(soup: Float32Array, slots?: Uint8Array): Welded {
+  const { ids, verts } = weldIds(soup), n = ids.length;
   const tris = new Uint32Array(n), keep = slots ? new Uint8Array(n / 3) : undefined;
   let nt = 0;
   for (let t = 0; t < n; t += 3) { const a = ids[t], b = ids[t + 1], c = ids[t + 2]; if (a !== b && b !== c && a !== c) { tris[nt * 3] = a; tris[nt * 3 + 1] = b; tris[nt * 3 + 2] = c; if (keep) keep[nt] = slots![t / 3]; nt++; } }
-  return { verts: out.slice(0, nu * 3), tris: tris.slice(0, nt * 3), slots: keep?.slice(0, nt) };
+  return { verts, tris: tris.slice(0, nt * 3), slots: keep?.slice(0, nt) };
 }
 
 /** Edges used by only one triangle (open boundary) and edges used by more than two (non-manifold). */
