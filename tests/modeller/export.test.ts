@@ -35,7 +35,7 @@ describe('modeller export', () => {
       // the AMF is round-tripped on a slice: the test's XML reader (xmldom) holds a whole vase's 74 MB of XML in memory and ran out of it
       const am = await parseAMF(ab((await writeModel(solids.map((s) => ({ ...s, soup: s.soup.slice(0, 9 * 3000) })), 'amf', base)).data)); expect(am.length).toBe(solids.length);
       const ply = (await writeModel(solids, 'ply', base)).data; expect(new TextDecoder().decode(ply.slice(0, 3))).toBe('ply');
-      expect(FORMATS.filter((f) => f.kind === 'mesh').length).toBe(8);
+      expect(FORMATS.filter((f) => f.kind === 'mesh').length).toBe(9);
       // GLB: header, JSON + BIN chunks, every triangle present, Y up in metres
       const g = (await writeModel(solids, 'glb', base)).data, gv = new DataView(g.buffer, g.byteOffset, g.byteLength);
       expect(gv.getUint32(0, true)).toBe(0x46546c67); expect(gv.getUint32(8, true)).toBe(g.length);
@@ -44,7 +44,7 @@ describe('modeller export', () => {
       expect(gj.accessors.filter((a: { type: string }) => a.type === 'SCALAR').reduce((a: number, x: { count: number }) => a + x.count, 0) / 3).toBeGreaterThan(total * 0.99);
       // DAE: well-formed, millimetre units, one geometry per solid
       const dd = new XmlDom().parseFromString(new TextDecoder().decode((await writeModel(solids.map((s) => ({ ...s, soup: s.soup.slice(0, 9 * 3000) })), 'dae', base)).data), 'application/xml');
-      expect(dd.getElementsByTagName('parsererror').length).toBe(0); expect(dd.getElementsByTagName('unit')[0].getAttribute('meter')).toBe('0.001'); expect(dd.getElementsByTagName('geometry').length).toBe(solids.length); expect(FORMATS.filter((f) => f.kind === 'cad').map((f) => f.id)).toEqual(['step']);
+      expect(dd.getElementsByTagName('parsererror').length).toBe(0); expect(dd.getElementsByTagName('unit')[0].getAttribute('meter')).toBe('0.001'); expect(dd.getElementsByTagName('geometry').length).toBe(solids.length); expect(FORMATS.filter((f) => f.kind === 'cad').map((f) => f.id)).toEqual(['stpz', 'step']);
     }, 120_000);
   }
   it('coaster scopes', () => {
