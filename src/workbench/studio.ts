@@ -1021,7 +1021,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       parts ? h('div', { class: 'mxs-row' }, h('label', {}, 'Include'), parts) : null,
       detail ? h('div', { class: 'mxs-row' }, h('label', {}, 'Detail'), detail) : null,
       detail ? h('p', { class: 'mxs-muted mxs-dlg-w' }, detailHint) : null,
-      painted && S.fmt !== '3mf' ? h('p', { class: 'mxs-amber mxs-dlg-w' }, 'Colours are only kept in 3MF.') : null,
+      painted && !['3mf', 'glb', 'dae', 'obj', 'ply'].includes(S.fmt) ? h('p', { class: 'mxs-amber mxs-dlg-w' }, 'This format has no colours. Use 3MF (printing), GLB or DAE (Blender, SketchUp), OBJ or PLY.') : null,
       h('div', { class: 'mxs-dlg-foot' }, cancel, exportB)));
   }
   const btn = (label: string, fn: () => void, on = false) => { const b = h('button', { class: `mxs-btn mxs-sm${on ? ' on' : ''}` }, label); b.onclick = fn; return b; };

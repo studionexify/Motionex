@@ -11,7 +11,7 @@ export interface Solid {
 }
 /** Filament colours of a painted piece: palette[slot - 1] as '#rrggbb'. */
 export interface ModelColours { palette: string[] }
-export type MeshFormat = 'stl' | 'stl-ascii' | '3mf' | 'obj' | 'ply' | 'amf';
+export type MeshFormat = 'stl' | 'stl-ascii' | '3mf' | 'obj' | 'ply' | 'amf' | 'glb' | 'dae';
 /** CAD formats hold exact surfaces (B-rep), written from the CAD model, never from triangles. */
 export type CadFormat = 'step';
 export type ModelFormat = MeshFormat | CadFormat;
@@ -23,6 +23,8 @@ export const FORMATS: { id: ModelFormat; label: string; ext: string; hint: strin
   { id: 'obj', label: 'OBJ', ext: 'obj', kind: 'mesh', hint: 'Plain text mesh, one named group per part. Opens in any 3D or CAD tool.' },
   { id: 'ply', label: 'PLY', ext: 'ply', kind: 'mesh', hint: 'Binary mesh for scanning and mesh tools.' },
   { id: 'amf', label: 'AMF', ext: 'amf', kind: 'mesh', hint: 'Additive Manufacturing File: millimetre units, one object per part.' },
+  { id: 'glb', label: 'GLB', ext: 'glb', kind: 'mesh', hint: 'glTF binary with colours (one material per paint colour), in metres, Y up. Opens in Blender, Windows 3D Viewer, web viewers, Unity and Unreal.' },
+  { id: 'dae', label: 'DAE', ext: 'dae', kind: 'mesh', hint: 'COLLADA with colours and millimetre units, Z up. Opens in SketchUp, Blender, Fusion and most 3D tools.' },
   { id: 'stl-ascii', label: 'STL (text)', ext: 'stl', kind: 'mesh', hint: 'Human-readable STL. Large files.' },
 ];
 export interface Welded { verts: Float32Array; tris: Uint32Array; /** slot per kept triangle */ slots?: Uint8Array }
@@ -100,27 +102,54 @@ export function stlAscii(solids: Solid[]): Uint8Array {
   return enc.encode(parts.join(''));
 }
 
-export function obj(solids: Solid[], title: string): Uint8Array {
+/** Is any triangle of the piece painted a colour other than the body's (slot 1)? */
+const isPainted = (solids: Solid[], colours?: ModelColours) => !!colours && solids.some((s) => s.slots?.some((v) => v > 1));
+const rgb = (h: string): [number, number, number] => { const x = hex6(h).slice(1); return [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16)) as [number, number, number]; };
+const slotColour = (colours: ModelColours | undefined, slot: number) => rgb(colours?.palette[slot - 1] ?? colours?.palette[0] ?? '#ece6dc');
+/** Triangle start offsets (into `tris`) of a welded solid, grouped by palette slot. */
+function bySlot(w: Welded): Map<number, number[]> {
+  const m = new Map<number, number[]>();
+  for (let t = 0; t < w.tris.length; t += 3) { const k = w.slots?.[t / 3] ?? 1, l = m.get(k); if (l) l.push(t); else m.set(k, [t]); }
+  return m;
+}
+
+export function obj(solids: Solid[], title: string, colours?: ModelColours): Uint8Array {
+  const painted = isPainted(solids, colours);
   const out: string[] = [`# ${title}\n# Modeller · units: millimetres · z up\n`];
+  if (painted) out.push(`mtllib ${title}.mtl\n`);
   let base = 1;
   for (const s of solids) {
-    const w = weld(s.soup);
+    const w = weld(s.soup, painted ? s.slots : undefined);
     out.push(`o ${s.name.replace(/\s+/g, '_')}\n`);
     for (let i = 0; i < w.verts.length; i += 3) out.push(`v ${num(w.verts[i])} ${num(w.verts[i + 1])} ${num(w.verts[i + 2])}\n`);
-    for (let t = 0; t < w.tris.length; t += 3) out.push(`f ${w.tris[t] + base} ${w.tris[t + 1] + base} ${w.tris[t + 2] + base}\n`);
+    for (const [slot, list] of bySlot(w)) {
+      if (painted) out.push(`usemtl colour_${slot}\n`);
+      for (const t of list) out.push(`f ${w.tris[t] + base} ${w.tris[t + 1] + base} ${w.tris[t + 2] + base}\n`);
+    }
     base += w.verts.length / 3;
   }
   return enc.encode(out.join(''));
 }
+/** The .mtl that goes with a painted OBJ: one diffuse colour per palette slot used. */
+export function mtl(solids: Solid[], colours: ModelColours): Uint8Array {
+  const used = new Set<number>([1]); for (const s of solids) s.slots?.forEach((v) => used.add(v));
+  return enc.encode([...used].sort((a, b) => a - b).map((k) => { const [r, g, b] = slotColour(colours, k).map((v) => num(v / 255)); return `newmtl colour_${k}\nKd ${r} ${g} ${b}\nKa 0 0 0\nKs 0.1 0.1 0.1\nNs 20\nd 1\n`; }).join('\n'));
+}
 
-export function ply(solids: Solid[]): Uint8Array {
-  const w = weld(merged(solids)), nv = w.verts.length / 3, nt = w.tris.length / 3;
-  const head = enc.encode(`ply\nformat binary_little_endian 1.0\ncomment Modeller, millimetres, z up\nelement vertex ${nv}\nproperty float x\nproperty float y\nproperty float z\nelement face ${nt}\nproperty list uchar uint vertex_indices\nend_header\n`);
-  const buf = new ArrayBuffer(head.length + nv * 12 + nt * 13), v = new DataView(buf);
+export function ply(solids: Solid[], colours?: ModelColours): Uint8Array {
+  const painted = isPainted(solids, colours);
+  let slots: Uint8Array | undefined;
+  if (painted) { slots = new Uint8Array(solids.reduce((a, s) => a + s.soup.length / 9, 0)).fill(1); let o = 0; for (const s of solids) { if (s.slots) slots.set(s.slots, o); o += s.soup.length / 9; } }
+  const w = weld(merged(solids), slots), nv = w.verts.length / 3, nt = w.tris.length / 3, fb = painted ? 16 : 13;
+  const head = enc.encode(`ply\nformat binary_little_endian 1.0\ncomment Modeller, millimetres, z up\nelement vertex ${nv}\nproperty float x\nproperty float y\nproperty float z\nelement face ${nt}\nproperty list uchar uint vertex_indices\n${painted ? 'property uchar red\nproperty uchar green\nproperty uchar blue\n' : ''}end_header\n`);
+  const buf = new ArrayBuffer(head.length + nv * 12 + nt * fb), v = new DataView(buf);
   new Uint8Array(buf).set(head);
   let o = head.length;
   for (let i = 0; i < w.verts.length; i++) { v.setFloat32(o, w.verts[i], true); o += 4; }
-  for (let t = 0; t < w.tris.length; t += 3) { v.setUint8(o++, 3); for (let i = 0; i < 3; i++) { v.setUint32(o, w.tris[t + i], true); o += 4; } }
+  for (let t = 0; t < w.tris.length; t += 3) {
+    v.setUint8(o++, 3); for (let i = 0; i < 3; i++) { v.setUint32(o, w.tris[t + i], true); o += 4; }
+    if (painted) for (const c of slotColour(colours, w.slots![t / 3])) v.setUint8(o++, c);
+  }
   return new Uint8Array(buf);
 }
 
@@ -213,12 +242,75 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
 }
 
+
+/** glTF binary (GLB): metres, Y up (the importers convert back), one material per paint colour, no normals (viewers shade flat, which at this
+ *  tessellation is smooth to the eye and keeps the file small). Written by hand: the format is a JSON header plus one binary buffer. */
+export function glb(solids: Solid[], title: string, colours?: ModelColours): Uint8Array {
+  const painted = isPainted(solids, colours);
+  const chunks: Uint8Array[] = [], views: object[] = [], accessors: object[] = [], meshes: object[] = [], nodes: object[] = [], materials: object[] = [], matOf = new Map<number, number>();
+  let off = 0;
+  const add = (data: Uint8Array, target: number) => { views.push({ buffer: 0, byteOffset: off, byteLength: data.length, target }); chunks.push(data); off += data.length; return views.length - 1; };
+  const material = (slot: number) => {
+    let m = matOf.get(slot);
+    if (m === undefined) { const [r, g, b] = slotColour(colours, slot); m = materials.length; matOf.set(slot, m); materials.push({ name: painted ? `Colour ${slot}` : 'Body', pbrMetallicRoughness: { baseColorFactor: [r / 255, g / 255, b / 255, 1], metallicFactor: 0, roughnessFactor: 0.55 } }); }
+    return m;
+  };
+  solids.forEach((s) => {
+    const w = weld(s.soup, painted ? s.slots : undefined), nv = w.verts.length / 3, pos = new Float32Array(nv * 3), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < nv; i++) {
+      const x = w.verts[i * 3] / 1000, y = w.verts[i * 3 + 2] / 1000, z = -w.verts[i * 3 + 1] / 1000;   // mm, z up  →  m, y up (a rotation: winding is kept)
+      pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+      lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); lo[2] = Math.min(lo[2], z); hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); hi[2] = Math.max(hi[2], z);
+    }
+    const pv = add(new Uint8Array(pos.buffer), 34962); accessors.push({ bufferView: pv, componentType: 5126, count: nv, type: 'VEC3', min: lo, max: hi });
+    const posAcc = accessors.length - 1, prims: object[] = [];
+    for (const [slot, list] of bySlot(w)) {
+      const idx = new Uint32Array(list.length * 3); list.forEach((t, k) => { idx[k * 3] = w.tris[t]; idx[k * 3 + 1] = w.tris[t + 1]; idx[k * 3 + 2] = w.tris[t + 2]; });
+      accessors.push({ bufferView: add(new Uint8Array(idx.buffer), 34963), componentType: 5125, count: idx.length, type: 'SCALAR' });
+      prims.push({ attributes: { POSITION: posAcc }, indices: accessors.length - 1, material: material(slot), mode: 4 });
+    }
+    meshes.push({ name: s.name, primitives: prims }); nodes.push({ name: s.name, mesh: meshes.length - 1 });
+  });
+  const json = enc.encode(JSON.stringify({ asset: { version: '2.0', generator: 'Modeller', extras: { title, units: 'metres (the design is in millimetres)' } }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, materials, accessors, bufferViews: views, buffers: [{ byteLength: off }] }));
+  const jl = Math.ceil(json.length / 4) * 4, total = 12 + 8 + jl + 8 + off, out = new Uint8Array(total), dv = new DataView(out.buffer);
+  dv.setUint32(0, 0x46546c67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true);
+  dv.setUint32(12, jl, true); dv.setUint32(16, 0x4e4f534a, true); out.fill(0x20, 20, 20 + jl); out.set(json, 20);
+  dv.setUint32(20 + jl, off, true); dv.setUint32(24 + jl, 0x004e4942, true);
+  let o = 28 + jl; for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+
+/** COLLADA (.dae): millimetre units declared, Z up, a material per paint colour. SketchUp, Blender and Fusion read it. */
+export function dae(solids: Solid[], title: string, colours?: ModelColours): Uint8Array {
+  const painted = isPainted(solids, colours), used = new Set<number>(), out: string[] = [];
+  const welded = solids.map((s) => weld(s.soup, painted ? s.slots : undefined));
+  for (const w of welded) for (const k of bySlot(w).keys()) used.add(k);
+  out.push(`<?xml version="1.0" encoding="UTF-8"?>\n<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">\n <asset><contributor><authoring_tool>Modeller</authoring_tool></contributor><unit name="millimeter" meter="0.001"/><up_axis>Z_UP</up_axis><title>${esc(title)}</title></asset>\n <library_effects>\n`);
+  for (const k of used) { const [r, g, b] = slotColour(colours, k).map((v) => num(v / 255)); out.push(`  <effect id="fx${k}"><profile_COMMON><technique sid="common"><lambert><diffuse><color>${r} ${g} ${b} 1</color></diffuse></lambert></technique></profile_COMMON></effect>\n`); }
+  out.push(' </library_effects>\n <library_materials>\n'); for (const k of used) out.push(`  <material id="mat${k}" name="${painted ? `Colour ${k}` : 'Body'}"><instance_effect url="#fx${k}"/></material>\n`);
+  out.push(' </library_materials>\n <library_geometries>\n');
+  welded.forEach((w, i) => {
+    const nv = w.verts.length / 3, name = esc(solids[i].name);
+    out.push(`  <geometry id="g${i}" name="${name}"><mesh>\n   <source id="g${i}-p"><float_array id="g${i}-pa" count="${nv * 3}">${Array.from(w.verts, num).join(' ')}</float_array><technique_common><accessor source="#g${i}-pa" count="${nv}" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>\n   <vertices id="g${i}-v"><input semantic="POSITION" source="#g${i}-p"/></vertices>\n`);
+    for (const [slot, list] of bySlot(w)) out.push(`   <triangles material="m${slot}" count="${list.length}"><input semantic="VERTEX" source="#g${i}-v" offset="0"/><p>${list.map((t) => `${w.tris[t]} ${w.tris[t + 1]} ${w.tris[t + 2]}`).join(' ')}</p></triangles>\n`);
+    out.push('  </mesh></geometry>\n');
+  });
+  out.push(' </library_geometries>\n <library_visual_scenes><visual_scene id="scene" name="scene">\n');
+  welded.forEach((w, i) => out.push(`  <node id="n${i}" name="${esc(solids[i].name)}"><instance_geometry url="#g${i}"><bind_material><technique_common>${[...bySlot(w).keys()].map((k) => `<instance_material symbol="m${k}" target="#mat${k}"/>`).join('')}</technique_common></bind_material></instance_geometry></node>\n`));
+  out.push(' </visual_scene></library_visual_scenes>\n <scene><instance_visual_scene url="#scene"/></scene>\n</COLLADA>\n');
+  return enc.encode(out.join(''));
+}
+
 export interface ExportFile { name: string; data: Uint8Array; mime: string }
-const MIME: Record<MeshFormat, string> = { stl: 'model/stl', 'stl-ascii': 'model/stl', '3mf': 'model/3mf', obj: 'text/plain', ply: 'application/octet-stream', amf: 'application/xml' };
+const MIME: Record<MeshFormat, string> = { glb: 'model/gltf-binary', dae: 'model/vnd.collada+xml', stl: 'model/stl', 'stl-ascii': 'model/stl', '3mf': 'model/3mf', obj: 'text/plain', ply: 'application/octet-stream', amf: 'application/xml' };
 /** Write the solids in a format. `base` is the file name without extension. */
 export async function writeModel(solids: Solid[], fmt: MeshFormat, base: string, colours?: ModelColours): Promise<ExportFile> {
   const ext = FORMATS.find((f) => f.id === fmt)!.ext;
-  const data = fmt === 'stl' ? stlBinary(merged(solids)) : fmt === 'stl-ascii' ? stlAscii(solids) : fmt === '3mf' ? await threeMF(solids, base, colours) : fmt === 'obj' ? obj(solids, base) : fmt === 'ply' ? ply(solids) : await zipAmf(amf(solids, base), base);
+  if (fmt === 'obj' && isPainted(solids, colours)) {   // an OBJ keeps colours in a second file, so a painted one travels as a zip of both
+    const z = new JSZip(); z.file(`${base}.obj`, obj(solids, base, colours)); z.file(`${base}.mtl`, mtl(solids, colours!));
+    return { name: `${base}-obj.zip`, data: await z.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } }), mime: 'application/zip' };
+  }
+  const data = fmt === 'stl' ? stlBinary(merged(solids)) : fmt === 'stl-ascii' ? stlAscii(solids) : fmt === '3mf' ? await threeMF(solids, base, colours) : fmt === 'obj' ? obj(solids, base) : fmt === 'ply' ? ply(solids, colours) : fmt === 'glb' ? glb(solids, base, colours) : fmt === 'dae' ? dae(solids, base, colours) : await zipAmf(amf(solids, base), base);
   return { name: `${base}.${ext}`, data, mime: MIME[fmt] };
 }
 
