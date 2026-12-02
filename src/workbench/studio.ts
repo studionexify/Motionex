@@ -22,7 +22,7 @@ import { exportName } from './naming';
 import { FORMATS, isCadFormat, type ModelFormat } from '../io/modelexport';
 import type { ExportDetail } from '../cad/coasterMesh';
 import type { ExportScope } from './meshbuild';
-import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, type BrushStroke, type PaintFace, type PaintKind, type PaintRegion } from './paint';
+import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, stepPaint, type BrushStroke, type PaintFace, type PaintKind, type PaintRegion } from './paint';
 
 // ───────── host (printer connections; only the desktop app provides one)
 export interface PrinterLink { id: string; name: string; state: string; progress?: number; detail?: string; bed?: [number, number, number]; machine?: string; kind?: string; address?: string }
@@ -1058,6 +1058,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       parts ? h('div', { class: 'mxs-row' }, h('label', {}, 'Include'), parts) : null,
       detail ? h('div', { class: 'mxs-row' }, h('label', {}, 'Detail'), detail) : null,
       detail ? h('p', { class: 'mxs-muted mxs-dlg-w' }, detailHint) : null,
+      painted && isCadFormat(S.fmt) ? h('p', { class: `mxs-hint mxs-dlg-w${stepPaint(d)!.skipped ? ' mxs-amber' : ''}` }, stepPaint(d)!.skipped ? `STEP keeps the colours of whole parts and faces (Part and Face regions). ${stepPaint(d)!.skipped} other region${stepPaint(d)!.skipped > 1 ? 's' : ''} (layers, stripes, brush, fill, relief) cut across faces: they stay in 3MF, FBX, GLB, DAE, OBJ and PLY.` : 'The colours are kept on the faces and parts of the STEP file.') : null,
       painted && !COLOUR_FMTS.includes(S.fmt) && !isCadFormat(S.fmt) ? h('p', { class: 'mxs-amber mxs-dlg-w' }, 'This format has no colours. Use 3MF (printing), FBX, GLB or DAE (Blender, SketchUp), OBJ or PLY.') : null,
       h('div', { class: 'mxs-dlg-foot' }, cancel, exportB)));
   }

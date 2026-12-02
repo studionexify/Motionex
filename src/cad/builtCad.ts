@@ -1,6 +1,6 @@
 // The Modeller's views and files for coasters, from the CAD kernel solids.
 import type { Design } from '../workbench/design';
-import { paintActive, triangleSlots, type PartRange } from '../workbench/paint';
+import { paintActive, stepPaint, triangleSlots, type PartRange } from '../workbench/paint';
 import type { BuiltMesh, ExportScope, ExportSolid } from '../workbench/meshbuild';
 import type { Kernel } from './kernel';
 type Shape = ReturnType<Kernel['makeBaseBox']>;
@@ -67,10 +67,12 @@ export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope, detail
   });
 }
 
+/** The kernel takes colours as linear light and writes them to the file as sRGB, so the hex is turned to linear first: the file then holds the colour as picked. */
+const linearHex = (hex: string) => '#' + [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return Math.round((v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) * 255).toString(16).padStart(2, '0'); }).join('');
 /** STEP of the set: one solid per part, millimetres. */
 export async function cadStepBytes(K: Kernel, d: Design, scope: ExportScope): Promise<Uint8Array> {
   const set = coasterSolids(K, d, scopePlates(d, scope)), keep = scopeParts(set, scope);
-  const shapes = keep.map((p) => ({ shape: (p.dx || p.dy ? (p.shape as any).clone().translate(p.dx, p.dy, 0) : p.shape) as never, name: p.name }));   // eslint-disable-line @typescript-eslint/no-explicit-any
+  const sp = stepPaint(d), shapes = keep.map((p) => ({ shape: (p.dx || p.dy ? (p.shape as any).clone().translate(p.dx, p.dy, 0) : p.shape) as never, name: p.name, ...(sp ? { color: linearHex(sp.palette[sp.slotOf({ name: p.name, part: p.name, faces: [] }, { tag: undefined } as never) - 1] ?? sp.palette[0]) } : {}) }));   // eslint-disable-line @typescript-eslint/no-explicit-any
   const blob = (K as any).exportSTEP(shapes);   // eslint-disable-line @typescript-eslint/no-explicit-any
   return new Uint8Array(await blob.arrayBuffer());
 }
@@ -105,7 +107,7 @@ async function revolvedShapes(K: Kernel, d: Design): Promise<Shape[]> {
 export async function cadRevolvedStepBytes(K: Kernel, d: Design, base: string): Promise<Uint8Array> {
   await revolvedShapes(K, d);
   const hit = revolvedCache.get(JSON.stringify({ ...d, name: '', paint: undefined }))!;
-  return writeStep(hit.solids, base);
+  return writeStep(hit.solids, base, stepPaint(d));
 }
 export async function cadRevolvedMesh(K: Kernel, d: Design, q: TessQuality): Promise<BuiltMesh & { edges: Float32Array; cad: unknown }> {
   const shapes = await revolvedShapes(K, d);

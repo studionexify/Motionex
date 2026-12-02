@@ -118,18 +118,18 @@ export function tube(t: TubeIn): { solid: CadSolid; dev: number; devOuter: numbe
   const wo = fitWall(t.outer, t.zo, t.ap, t.R, t.opts), wi = fitWall(t.inner, t.zi, t.ap, t.R * 0.9, t.opts);
   const to = wallTopo(wo), ti = wallTopo(wi);
   const Ko = t.zo.length - 1, Ki = t.zi.length - 1, Kp = t.ap.patches.length, zTop = t.zo[Ko], zBot = t.zo[0], zFloor = t.zi[0];
-  const faces = [...to.faces(true), ...ti.faces(false)];
+  const faces: CadFace[] = [...to.faces(true).map((f) => ({ ...f, tag: 'outer' as const })), ...ti.faces(false).map((f) => ({ ...f, tag: 'inner' as const }))];
   const idx = Array.from({ length: Kp }, (_, j) => j), rev = [...idx].reverse();
   const arcs = (H: CadEdge[], order: number[], fwd: boolean): CadUse[] => order.map((j) => ({ edge: H[j], fwd }));
   const plane = (z: number, nz: number) => ({ kind: 'plane' as const, o: [0, 0, z] as Pt3, n: [0, 0, nz] as Pt3, x: [1, 0, 0] as Pt3 });
   // rim: outer boundary counter-clockwise from above, hole clockwise
-  faces.push({ surf: plane(zTop, 1), sense: true, outer: arcs(to.H[Ko], idx, true), holes: [arcs(ti.H[Ki], rev, false)] });
+  faces.push({ tag: 'top', surf: plane(zTop, 1), sense: true, outer: arcs(to.H[Ko], idx, true), holes: [arcs(ti.H[Ki], rev, false)] });
   if (Math.abs(zFloor - zBot) < 1e-9) {
     // open bottom: ring seen from below, outer clockwise from above, hole counter-clockwise
-    faces.push({ surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [arcs(ti.H[0], idx, true)] });
+    faces.push({ tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [arcs(ti.H[0], idx, true)] });
   } else {
-    faces.push({ surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [] });
-    faces.push({ surf: plane(zFloor, 1), sense: true, outer: arcs(ti.H[0], idx, true), holes: [] });
+    faces.push({ tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [] });
+    faces.push({ tag: 'top', surf: plane(zFloor, 1), sense: true, outer: arcs(ti.H[0], idx, true), holes: [] });
   }
   return { solid: { name: t.name, part: t.part, faces }, dev: Math.max(wo.dev, wi.dev), devOuter: wo.dev, devInner: wi.dev };
 }

@@ -15,7 +15,11 @@ export interface CadFace {
   /** true when the face's outward normal is the surface normal (∂u × ∂v for B-splines). */
   sense: boolean;
   outer: CadUse[]; holes: CadUse[][];
+  /** Which side of the piece the face is on (revolved pieces): lets paint regions of kind 'face' colour whole B-rep faces. */
+  tag?: 'outer' | 'inner' | 'top' | 'bottom';
 }
+/** Colours for the STEP file: palette[slot - 1] as '#rrggbb', and the slot of every face. Only whole faces and parts can carry a colour. */
+export interface StepPaint { palette: string[]; slotOf: (solid: CadSolid, face: CadFace) => number }
 export interface CadSolid { name: string; part: string; faces: CadFace[] }
 
 // 8 significant digits: 0.01 µm on a 100 mm part, ten times finer than the file's own 0.1 µm accuracy value, and about 30 % fewer characters than 12 digits.
@@ -25,9 +29,20 @@ const f = (v: number) => {
 };
 const q = (s: string) => `'${s.replace(/'/g, "''").replace(/[^\x20-\x7e]/g, '_')}'`;
 
-export function writeStep(solids: CadSolid[], base: string): Uint8Array {
+export function writeStep(solids: CadSolid[], base: string, paint?: StepPaint): Uint8Array {
   const out: string[] = [];
   let n = 0;
+  const styled: number[] = [], styleOf = new Map<number, number>();
+  // AP214 colour: COLOUR_RGB → fill style → surface style → presentation style, shared per colour; a STYLED_ITEM then points it at a face or a whole solid
+  const style = (slot: number) => {
+    let id = styleOf.get(slot);
+    if (id === undefined) {
+      const hex = (paint!.palette[slot - 1] ?? paint!.palette[0] ?? '#ece6dc').replace('#', '').padStart(6, '0'), rgb = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      const c = add(`COLOUR_RGB('',${f(rgb[0])},${f(rgb[1])},${f(rgb[2])})`), fa = add(`FILL_AREA_STYLE_COLOUR('',#${c})`), fs = add(`FILL_AREA_STYLE('',(#${fa}))`), sf = add(`SURFACE_STYLE_FILL_AREA(#${fs})`), ss = add(`SURFACE_SIDE_STYLE('',(#${sf}))`), su = add(`SURFACE_STYLE_USAGE(.BOTH.,#${ss})`);
+      id = add(`PRESENTATION_STYLE_ASSIGNMENT((#${su}))`); styleOf.set(slot, id);
+    }
+    return id;
+  };
   const add = (body: string) => { out.push(`#${++n}=${body};`); return n; };
   const pt = (p: ArrayLike<number>, o = 0) => add(`CARTESIAN_POINT('',(${f(p[o])},${f(p[o + 1])},${f(p[o + 2])}))`);
   const dir = (p: Pt3) => add(`DIRECTION('',(${f(p[0])},${f(p[1])},${f(p[2])}))`);
@@ -91,6 +106,11 @@ export function writeStep(solids: CadSolid[], base: string): Uint8Array {
     const shell = add(`CLOSED_SHELL('',(${ref(faces)}))`);
     let nm = solid.name || solid.part || 'part', k = 2; while (used.has(nm)) nm = `${solid.name}_${k++}`; used.add(nm);
     const brep = add(`MANIFOLD_SOLID_BREP(${q(nm)},#${shell})`);
+    if (paint) {
+      const slots = solid.faces.map((fc) => paint.slotOf(solid, fc));
+      if (slots.every((v) => v === slots[0])) styled.push(add(`STYLED_ITEM('colour',(#${style(slots[0])}),#${brep})`));
+      else slots.forEach((v, i) => styled.push(add(`STYLED_ITEM('colour',(#${style(v)}),#${faces[i]})`)));
+    }
     const place = add(`AXIS2_PLACEMENT_3D('',#${pt([0, 0, 0])},#${dir([0, 0, 1])},#${dir([1, 0, 0])})`);
     const rep = add(`ADVANCED_BREP_SHAPE_REPRESENTATION(${q(nm)},(#${place},#${brep}),#${gctx})`);
     const prod = add(`PRODUCT(${q(nm)},${q(nm)},'',(#${pctx}))`);
@@ -100,6 +120,7 @@ export function writeStep(solids: CadSolid[], base: string): Uint8Array {
     const pds = add(`PRODUCT_DEFINITION_SHAPE('','',#${def})`);
     add(`SHAPE_DEFINITION_REPRESENTATION(#${pds},#${rep})`);
   }
+  if (styled.length) add(`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(${ref(styled)}),#${gctx})`);
   out.push('ENDSEC;', 'END-ISO-10303-21;');
   return new TextEncoder().encode(out.join('\n') + '\n');
 }

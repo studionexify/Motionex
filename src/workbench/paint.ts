@@ -4,6 +4,7 @@
 // every triangle gets its slot from its own position and direction, whatever quality the mesh was built at.
 import { surfaceParts, twistAt, type Design } from './design';
 import { weldIds } from '../io/modelexport';
+import type { StepPaint } from '../io/step';
 
 export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part' | 'brush' | 'fill';
 /** One brush stroke: dabs of radius r (mm) on a part, stored as x,y,z (part coordinates) and the surface normal there.
@@ -52,7 +53,7 @@ export const paintActive = (d: Design) => activeRegions(d).length > 0;
 /** Highest palette slot any region uses (1 when nothing is painted). */
 export function slotsUsed(d: Design): number { return activeRegions(d).reduce((m, r) => Math.max(m, r.slot), 1); }
 
-const partMatches = (want: string | undefined, part: string) =>
+export const partMatches = (want: string | undefined, part: string) =>
   want === 'plates' ? part.startsWith('plate-') : want === 'case' ? part.startsWith('case') : want ? want === part : true;
 
 /** Palette slot (1-based) of every triangle of a soup (9 floats per triangle, design coordinates, z up). */
@@ -236,4 +237,15 @@ function gapFill(soup: ArrayLike<number>, ranges: PartRange[], out: Uint8Array, 
     let best = slot, bv = 0; for (const [sl, v] of votes) if (v > bv) { bv = v; best = sl; }
     if (best !== slot) for (const t of tris) out[t] = best;
   }
+}
+
+/** STEP colours of a painted design: a colour needs a whole B-rep face or part, so 'part' regions and 'face' regions (outer, inner, top, bottom) are carried;
+ *  layers, stripes, brush strokes, fills and relief cut across faces and stay in the mesh formats. `skipped` counts them. */
+export function stepPaint(d: Design): (StepPaint & { skipped: number }) | undefined {
+  const P = d.paint; if (!P || !paintActive(d)) return undefined;
+  const regs = activeRegions(d);
+  return {
+    palette: P.palette, skipped: regs.filter((r) => r.kind !== 'part' && r.kind !== 'face').length,
+    slotOf: (solid, face) => { let slot = 1; for (const r of regs) { if (r.kind === 'part' && partMatches(r.part, solid.part)) slot = r.slot; else if (r.kind === 'face' && face.tag === r.face) slot = r.slot; } return slot; },
+  };
 }
