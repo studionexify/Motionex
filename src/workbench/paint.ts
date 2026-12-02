@@ -8,7 +8,7 @@ import { weldIds } from '../io/modelexport';
 export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part' | 'brush' | 'fill';
 /** One brush stroke: dabs of radius r (mm) on a part, stored as x,y,z (part coordinates) and the surface normal there.
  *  A fill uses the same shape: one seed (x,y,z,nx,ny,nz) and `r` = the sharpest edge in degrees the fill will not cross. */
-export interface BrushStroke { r: number; part: string; p: number[] }
+export interface BrushStroke { r: number; part: string; p: number[]; /** sphere brush: also takes surfaces that face away */ s?: boolean; /** fill: spread over triangles that share the seed's colour, ignoring edges */ same?: boolean }
 export type PaintFace = 'outer' | 'inner' | 'top' | 'bottom';
 export interface PaintRegion {
   id: string; kind: PaintKind;
@@ -67,7 +67,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
   const thr = 0.25 * Math.abs(d.relief.depth), TAU = Math.PI * 2;
   const masks = new Map<string, Uint8Array>();
   if (regs.some((r) => r.kind === 'brush' && r.strokes?.length)) brushMasks(soup, ranges, regs, masks);
-  if (regs.some((r) => r.kind === 'fill' && r.strokes?.length)) fillMasks(soup, ranges, regs, masks);
+  if (regs.some((r) => r.kind === 'fill' && r.strokes?.length)) fillMasks(d, soup, ranges, regs, masks);
   let ri = 0;
   for (let t = 0; t < n; t++) {
     while (ri < ranges.length - 1 && t >= ranges[ri].to) ri++;
@@ -136,7 +136,7 @@ function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintReg
             if (part[t] !== pi || m[t]) continue;
             const dx = c[t * 6] - px, dy = c[t * 6 + 1] - py, dz = c[t * 6 + 2] - pz;
             if (dx * dx + dy * dy + dz * dz > rr) continue;
-            if (c[t * 6 + 3] * st.p[k + 3] + c[t * 6 + 4] * st.p[k + 4] + c[t * 6 + 5] * st.p[k + 5] < 0.3) continue;
+            if (!st.s && c[t * 6 + 3] * st.p[k + 3] + c[t * 6 + 4] * st.p[k + 4] + c[t * 6 + 5] * st.p[k + 5] < 0.3) continue;
             m[t] = 1;
           }
         }
@@ -148,7 +148,7 @@ function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintReg
 
 /** Bucket fill: from each seed, spread over neighbouring triangles (shared edges) until an edge is sharper than the seed's angle.
  *  Works on the triangles it is given, so the preview mesh and the export mesh each fill to the same edges. */
-function fillMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
+function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
   const n = soup.length / 9, { ids, verts } = weldIds(soup instanceof Float32Array ? soup : Float32Array.from(soup as ArrayLike<number>)), nv = verts.length / 3;
   const nrm = new Float32Array(n * 3), cen = new Float32Array(n * 3), part = new Uint16Array(n), nb = new Int32Array(n * 3).fill(-1), edge = new Map<number, number>();
   let ri = 0;
@@ -167,9 +167,11 @@ function fillMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegi
     }
   }
   const rIndex = new Map(ranges.map((r, i) => [r.part, i]));
-  for (const r of regs) {
-    if (r.kind !== 'fill' || !r.strokes?.length) continue;
+  regs.forEach((r, idx) => {
+    if (r.kind !== 'fill' || !r.strokes?.length) return;
     const m = new Uint8Array(n), queue = new Int32Array(n);
+    // 'connected same colour' reads the colours painted so far, so it is worked out from the regions before this one
+    const before = r.strokes.some((x) => x.same) ? triangleSlots({ ...d, paint: { ...d.paint!, regions: regs.slice(0, idx) } }, soup, ranges) : null;
     for (const st of r.strokes) {
       const pi = rIndex.get(st.part); if (pi === undefined || st.p.length < 6) continue;
       const [px, py, pz, sx, sy, sz] = st.p, cosA = Math.cos((Math.max(1, st.r) * Math.PI) / 180);
@@ -185,11 +187,11 @@ function fillMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegi
         const t = queue[head++];
         for (let e = 0; e < 3; e++) {
           const o = nb[t * 3 + e]; if (o < 0 || m[o]) continue;
-          if (nrm[t * 3] * nrm[o * 3] + nrm[t * 3 + 1] * nrm[o * 3 + 1] + nrm[t * 3 + 2] * nrm[o * 3 + 2] < cosA) continue;
+          if (st.same ? before![o] !== before![seed] : nrm[t * 3] * nrm[o * 3] + nrm[t * 3 + 1] * nrm[o * 3 + 1] + nrm[t * 3 + 2] * nrm[o * 3 + 2] < cosA) continue;
           m[o] = 1; queue[tail++] = o;
         }
       }
     }
     masks.set(r.id, m);
-  }
+  });
 }

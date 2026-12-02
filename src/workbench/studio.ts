@@ -22,7 +22,7 @@ import { exportName } from './naming';
 import { FORMATS, isCadFormat, type ModelFormat } from '../io/modelexport';
 import type { ExportDetail } from '../cad/coasterMesh';
 import type { ExportScope } from './meshbuild';
-import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, type PaintFace, type PaintKind, type PaintRegion } from './paint';
+import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, type BrushStroke, type PaintFace, type PaintKind, type PaintRegion } from './paint';
 
 // ───────── host (printer connections; only the desktop app provides one)
 export interface PrinterLink { id: string; name: string; state: string; progress?: number; detail?: string; bed?: [number, number, number]; machine?: string; kind?: string; address?: string }
@@ -142,6 +142,10 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   // machine + nozzle must be known (and one of yours) before anything else
   if (S.printer && (!S.printer.nozzle || (S.printer.kind === 'profile' && !PRINTERS.some((p) => p.id === S.printer!.id && p.nozzles.includes(S.printer!.nozzle))))) S.printer = null;
   S.activeZone = S.zones[0]?.id ?? null;
+  // Modeller paint tool (Bambu Studio style): tool type and its settings
+  type PaintTool = 'circle' | 'sphere' | 'point' | 'height' | 'fill';
+  let brushSlot = 2, paintTool: PaintTool = 'circle', fillMode: 'edge' | 'same' = 'edge', fillAngle = 30, heightRange = 2, sectionV = 0;
+  const POINT_R = 0.4, brushRadius = () => (paintTool === 'point' ? POINT_R : S.brushR);
   let result: GenResult | null = null, sim: PrintSim | null = null, stale = true, showModel = true, showToolpath = false;
   const brushOf = (id: string): MotionBrush | undefined => PRESETS.find((b) => b.id === id);
   const persist = () => ls.set(KEY, { fmt: S.fmt, scope: S.scope, detail: S.detail, design: S.design, zones: S.zones, rules: S.rules, slice: S.slice, printer: S.printer, color: S.color, theme: S.theme, motionTab: S.motionTab, physics: S.physics, pathStyle: S.pathStyle, colorBy: S.colorBy, libOpen: S.libOpen });
@@ -960,6 +964,24 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     right.append(group('Palette', pal, h('div', { class: 'mxs-btnrow' }, add),
       h('p', { class: 'mxs-hint mxs-keep' }, 'Colour 1 is the body. Each colour becomes one filament in the 3MF, so it shows up as a colour on the model in Bambu Studio and Orca.'),
       used > 4 ? h('p', { class: 'mxs-hint mxs-amber mxs-keep' }, `${used} colours: a single AMS holds 4, so this print needs more than one AMS or manual changes.`) : null));
+    {   // choosing colours: basic swatches, any hex code, the screen eyedropper, and the colours used recently
+      const BASIC = ['#ffffff', '#000000', '#7f7f7f', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#00897b', '#1e88e5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41', '#f4c7a1', '#cfd8dc', '#ece6dc'];
+      const REC_KEY = 'motionex.paint.recent', recent = ls.get<string[]>(REC_KEY, []);
+      const norm = (v: string) => { const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v.trim()); if (!m) return null; const x = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1]; return `#${x.toLowerCase()}`; };
+      const use = (raw: string) => {
+        const c = norm(raw); if (!c) { toast('Type a colour like #c8452d'); return; }
+        let i = P.palette.indexOf(c); if (i < 0) { if (P.palette.length >= MAX_COLOURS) { toast(`${MAX_COLOURS} colours is the most`); return; } P.palette.push(c); i = P.palette.length - 1; }
+        brushSlot = i + 1; ls.set(REC_KEY, [c, ...recent.filter((x) => x !== c)].slice(0, 12)); redo(); renderTools();
+      };
+      const swatches = (list: string[]) => { const w = h('div', { class: 'mxs-slots' }); for (const c of list) { const b = h('button', { class: 'mxs-slot', style: `background:${c}`, title: c, 'aria-label': `Use ${c}` }); b.onclick = () => use(c); w.append(b); } return w; };
+      const hex = h('input', { type: 'text', placeholder: '#c8452d', maxlength: '7', 'aria-label': 'Hex colour' }) as HTMLInputElement;
+      const addHex = h('button', { class: 'mxs-btn mxs-sm' }, 'Add colour'); addHex.onclick = () => use(hex.value); hex.onkeydown = (e) => { if (e.key === 'Enter') use(hex.value); };
+      const ED = (window as unknown as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper;
+      const eye = ED ? h('button', { class: 'mxs-btn mxs-sm', title: 'Pick any colour on the screen' }, 'Eyedropper') : null;
+      if (eye) eye.onclick = () => { void new ED!().open().then((r) => use(r.sRGBHex)).catch(() => undefined); };
+      right.append(group('Pick colours', h('p', { class: 'mxs-hint mxs-keep' }, 'Basic colours: click to add and paint with it.'), swatches(BASIC), row('Hex code', hex), h('div', { class: 'mxs-btnrow' }, addHex, eye),
+        recent.length ? h('p', { class: 'mxs-hint mxs-keep' }, 'Recent') : null, recent.length ? swatches(recent) : null));
+    }
 
     const picker = (get: () => number, set: (v: number) => void) => {
       const w = h('div', { class: 'mxs-slots' });
@@ -1165,8 +1187,6 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     ['lasso', 'Lasso', 'Draw round an area: selects the visible surface inside it.'],
     ['band', 'Band', 'Drag up or down the piece: selects every line in that height band.'],
   ];
-  let brushSlot = 2;
-  let fillOn = false, fillAngle = 30;   // Modeller bucket fill: on, and the sharpest edge (degrees) it will not cross
   const COLOUR_FMTS = ['3mf', 'glb', 'dae', 'obj', 'ply'];
   const colourFmt = () => { if (!COLOUR_FMTS.includes(S.fmt)) S.fmt = '3mf'; };   // painting moves the export to a format that keeps colours, unless one already does
   function renderTools() {
@@ -1185,12 +1205,20 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         if (brushSlot > P.palette.length) brushSlot = Math.min(2, P.palette.length);
         toolBar.append(h('span', { class: 'mxs-tsep' }));
         P.palette.forEach((c, i) => { const b = h('button', { class: `mxs-slot${brushSlot === i + 1 ? ' on' : ''}`, style: `background:${c}`, title: i === 0 ? 'Colour 1: the body colour (paints over to erase)' : `Colour ${i + 1}`, 'aria-label': `Brush colour ${i + 1}` }); b.onclick = () => { brushSlot = i + 1; renderTools(); }; toolBar.append(b); });
-        const fill = h('button', { class: `mxs-btn mxs-sm${fillOn ? ' mxs-accent' : ''}`, title: 'Bucket fill: click a surface to colour all of it up to the next sharp edge' }, icon('brush', 12), 'Fill'); fill.onclick = () => { fillOn = !fillOn; renderTools(); };
-        const unitT = fillOn ? '°' : ' mm';
-        const r = h('input', { type: 'range', min: fillOn ? '5' : '1', max: fillOn ? '90' : '40', step: fillOn ? '1' : '0.5', value: String(fillOn ? fillAngle : S.brushR), 'aria-label': fillOn ? 'Fill stops at edges sharper than' : 'Brush size', title: fillOn ? 'Fill stops at edges sharper than (degrees)' : 'Brush size (mm)' }) as HTMLInputElement;
-        const lbl = h('span', { class: 'mxs-tlbl' }, `${r.value}${unitT}`);
-        r.oninput = () => { if (fillOn) fillAngle = +r.value; else S.brushR = +r.value; lbl.textContent = `${r.value}${unitT}`; };
-        toolBar.append(h('span', { class: 'mxs-tsep' }), fill, r, lbl);
+        const TOOLS: [PaintTool, string, string][] = [['circle', 'Circle', 'A round dab that follows the surface'], ['sphere', 'Sphere', 'A 3D ball: also paints surfaces behind the one you click'], ['point', 'Fine point', 'A very small dab for exact detail'], ['height', 'Height range', 'Click to colour a band of the piece'], ['fill', 'Fill', 'Colour a connected area']];
+        toolBar.append(h('span', { class: 'mxs-tsep' }));
+        for (const [id, label, tip] of TOOLS) { const bt = h('button', { class: `mxs-btn mxs-sm${paintTool === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintTool === id) }, label); bt.onclick = () => { paintTool = id; renderTools(); }; toolBar.append(bt); }
+        const slider = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, unit: string, shortLabel = '') => {
+          const r = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(get()), 'aria-label': label, title: label }) as HTMLInputElement, l = h('span', { class: 'mxs-tlbl' }, `${r.value}${unit}`);
+          r.oninput = () => { set(+r.value); l.textContent = `${r.value}${unit}`; }; toolBar.append(h('span', { class: 'mxs-tsep' }), h('span', { class: 'mxs-tlbl' }, shortLabel), r, l);
+        };
+        if (paintTool === 'circle' || paintTool === 'sphere') slider('Pen size (mm)', 1, 40, 0.5, () => S.brushR, (v) => (S.brushR = v), ' mm', 'Size');
+        if (paintTool === 'height') slider('Height range (mm)', 0.5, Math.max(2, Math.round(S.design.height)), 0.5, () => heightRange, (v) => (heightRange = v), ' mm', 'Range');
+        if (paintTool === 'fill') {
+          for (const [id, label, tip] of [['edge', 'Edge detection', 'Stops at edges sharper than the angle'], ['same', 'Connected same colour', 'Spreads over every connected surface that has the same colour']] as const) { const bt = h('button', { class: `mxs-btn mxs-sm${fillMode === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(fillMode === id) }, label); bt.onclick = () => { fillMode = id; renderTools(); }; toolBar.append(bt); }
+          if (fillMode === 'edge') slider('Fill stops at edges sharper than (degrees)', 5, 90, 1, () => fillAngle, (v) => (fillAngle = v), '°', 'Edge');
+        }
+        slider('Section view: cut the near part away to paint the inside', 0, 1, 0.01, () => sectionV, (v) => { sectionV = v; view.setSection(v); }, '', 'Section');
       }
       return;
     }
@@ -1247,34 +1275,40 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     return { rects: rowsToRects(rows, neg), kinds };
   }
   // Modeller brush: drag over the model; dabs show at once, the stroke is stored when you let go
-  let mStroke: { region: PaintRegion; stroke: { r: number; part: string; p: number[] }; last: [number, number, number] } | null = null;
+  let mStroke: { region: PaintRegion; stroke: BrushStroke; last: [number, number, number] } | null = null;
   const brushOn = () => M && !toolBar.hidden && S.tool === 'brush';
   const mDab = (e: PointerEvent) => {
     if (!mStroke || view.pinching()) return;
     const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
-    const P = S.design.paint!, [x, y, z] = hit.p, r = S.brushR;
+    const P = S.design.paint!, [x, y, z] = hit.p, r = brushRadius();
     if (mStroke.stroke.p.length && Math.hypot(x - mStroke.last[0], y - mStroke.last[1], z - mStroke.last[2]) < Math.max(0.6, r * 0.3)) return;
-    if (mStroke.stroke.part !== hit.part && mStroke.stroke.p.length) { mStroke.region.strokes!.push(mStroke.stroke = { r, part: hit.part, p: [] }); }
+    if (mStroke.stroke.part !== hit.part && mStroke.stroke.p.length) { mStroke.region.strokes!.push(mStroke.stroke = { r, part: hit.part, p: [], s: mStroke.stroke.s }); }
     else if (!mStroke.stroke.p.length) mStroke.stroke.part = hit.part;
     const q = (v: number) => Math.round(v * 100) / 100;
     mStroke.stroke.p.push(q(x), q(y), q(z), q(hit.n[0]), q(hit.n[1]), q(hit.n[2])); mStroke.last = [x, y, z];
-    view.dab(hit, r, P.palette[mStroke.region.slot - 1] ?? P.palette[0]);
+    view.dab(hit, r, P.palette[mStroke.region.slot - 1] ?? P.palette[0], !!mStroke.stroke.s);
   };
   view.canvas.addEventListener('pointerdown', (e) => {
     if (!brushOn() || e.button !== 0 || !e.isPrimary) return;
     const P = (S.design.paint ??= defaultPaint());
     if (brushSlot > P.palette.length) brushSlot = 1;
-    if (fillOn) {   // bucket fill: one click stores a seed; every mesh (view, export) floods from it to the same edges
+    if (paintTool === 'fill') {   // bucket fill: one click stores a seed; every mesh (view, export) floods from it the same way
       const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
       let fr = P.regions[P.regions.length - 1];
       if (!fr || fr.kind !== 'fill' || fr.slot !== brushSlot || !fr.on) { fr = { ...newRegion('fill', S.design, brushSlot) }; P.regions.push(fr); }
       const q = (v: number) => Math.round(v * 100) / 100;
-      fr.strokes!.push({ r: fillAngle, part: hit.part, p: [q(hit.p[0]), q(hit.p[1]), q(hit.p[2]), q(hit.n[0]), q(hit.n[1]), q(hit.n[2])] });
+      fr.strokes!.push({ r: fillAngle, part: hit.part, p: [q(hit.p[0]), q(hit.p[1]), q(hit.p[2]), q(hit.n[0]), q(hit.n[1]), q(hit.n[2])], ...(fillMode === 'same' ? { same: true } : {}) });
+      colourFmt(); changed(true); renderPanel(); return;
+    }
+    if (paintTool === 'height') {   // height range: one click colours a band of the piece around the clicked height
+      const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
+      const H = S.design.family === 'coaster' && S.design.coaster ? S.design.coaster.thickness : S.design.height, z = hit.p[2], band = newRegion('band', S.design, brushSlot);
+      band.from = Math.max(0, Math.round((z - heightRange / 2) * 10) / 10); band.to = Math.min(H, Math.round((z + heightRange / 2) * 10) / 10); P.regions.push(band);
       colourFmt(); changed(true); renderPanel(); return;
     }
     let region = P.regions[P.regions.length - 1];
     if (!region || region.kind !== 'brush' || region.slot !== brushSlot || !region.on) { region = { ...newRegion('brush', S.design, brushSlot) }; P.regions.push(region); }
-    const stroke = { r: S.brushR, part: 'piece', p: [] as number[] };
+    const stroke: BrushStroke = { r: brushRadius(), part: 'piece', p: [], ...(paintTool === 'sphere' ? { s: true } : {}) };
     region.strokes!.push(stroke);
     mStroke = { region, stroke, last: [0, 0, 0] };
     view.canvas.setPointerCapture(e.pointerId); mDab(e);

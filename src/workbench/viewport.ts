@@ -123,7 +123,18 @@ export class StudioView {
     if (!this.touched && this.height) this.fit();   // reframe while the layout settles, until the user moves the camera
     this.draw();
   }
-  draw() { cancelAnimationFrame(this.pending); this.pending = requestAnimationFrame(() => this.renderer.render(this.scene, this.camera)); }
+  draw() { cancelAnimationFrame(this.pending); this.pending = requestAnimationFrame(() => { this.updateSection(); this.renderer.render(this.scene, this.camera); }); }
+  // Section view (like Bambu Studio's): a plane facing the camera cuts the near part of the model away, so the inside walls can be seen and painted. 0 = off, 1 = everything cut.
+  section = 0;
+  private sectionPlane = new THREE.Plane();
+  setSection(v: number) { this.section = v; this.draw(); }
+  private updateSection() {
+    const on = this.section > 0; this.renderer.localClippingEnabled = on;
+    const dir = new THREE.Vector3(); this.camera.getWorldDirection(dir);
+    const R = Math.max(this.height, this.gridSize) * 0.6, c = new THREE.Vector3(this.centerX, 0, this.height * 0.5);
+    this.sectionPlane.setFromNormalAndCoplanarPoint(dir, c.addScaledVector(dir, (this.section * 2 - 1) * R));
+    for (const o of [this.mesh, this.edgeLines]) if (o) { const m = o.material as THREE.Material, want = on ? [this.sectionPlane] : []; if ((m.clippingPlanes?.length ?? 0) !== want.length) { m.clippingPlanes = want; m.needsUpdate = true; } }
+  }
 
   /** Selection tools take the left mouse button; right drag still orbits, wheel zooms. */
   setToolMode(on: boolean) { this.controls.toolMode = on; }
@@ -454,7 +465,8 @@ export class StudioView {
     const rect = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, this.camera);
-    const hit = rc.intersectObject(mesh, false)[0];
+    this.updateSection();
+    const hit = rc.intersectObject(mesh, false).find((h) => this.section <= 0 || this.sectionPlane.distanceToPoint(h.point) >= 0);   // a cut-away surface cannot be painted
     if (!hit || hit.faceIndex == null) return null;
     const t = hit.faceIndex, P = m.position, k = t * 9;
     const ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
@@ -464,7 +476,7 @@ export class StudioView {
     return { p: [hit.point.x - ox, hit.point.y - oy, hit.point.z], n: [nx, ny, nz], part: r?.part ?? (this.design && isStandPart(this.design) ? 'stand' : 'piece'), ox, oy };
   }
   /** Show a brush dab straight away: the triangles within r mm of the point that face the same way take the colour. */
-  dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number }, r: number, colour: string) {
+  dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number }, r: number, colour: string, sphere = false) {
     const m = this.built, mesh = this.mesh; if (!m || !mesh) return;
     const P = m.position, C = 2, key = (x: number, y: number, z: number) => ((Math.floor(x / C) + 512) * 1024 + (Math.floor(y / C) + 512)) * 1024 + (Math.floor(z / C) + 512);
     if (this.triGridFor !== m || !this.triGrid) {
@@ -482,7 +494,7 @@ export class StudioView {
         if (cx * cx + cy * cy + cz * cz > rr) continue;
         const ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
         const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
-        if ((nx * hit.n[0] + ny * hit.n[1] + nz * hit.n[2]) / l < 0.3) continue;
+        if (!sphere && (nx * hit.n[0] + ny * hit.n[1] + nz * hit.n[2]) / l < 0.3) continue;
         for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col.r; c[o + 1] = col.g; c[o + 2] = col.b; }
       }
     }

@@ -30,4 +30,18 @@ describe('bucket fill', () => {
     r.strokes!.push({ r: 30, part: 'nowhere', p: [5, 5, 10, 0, 0, 1] }); P.regions.push(r);
     expect([...triangleSlots(d, cube(), ranges)].every((v) => v === 1)).toBe(true);
   });
+  const paint = (...regions: ReturnType<typeof newRegion>[]) => { const d = defaultDesign('vase'); d.paint = { ...defaultPaint(), regions }; d.paint.palette = ['#ece6dc', '#c8452d', '#2f6f9f']; return triangleSlots(d, cube(), ranges); };
+  it('connected same colour: spreads over every connected triangle that has the seed colour, whatever the edges', () => {
+    const d = defaultDesign('vase');
+    const top = newRegion('face', d, 2); top.face = 'top';
+    const sameTop = newRegion('fill', d, 3); sameTop.strokes = [{ r: 30, part: 'piece', p: [5, 5, 10, 0, 0, 1], same: true }];
+    expect([...paint(top, sameTop)].filter((v) => v === 3).length).toBe(2);   // the two top triangles share colour 2: both become 3
+    const sameSide = newRegion('fill', d, 3); sameSide.strokes = [{ r: 30, part: 'piece', p: [5, 0, 5, 0, -1, 0], same: true }];
+    const s = paint(top, sameSide);
+    expect([...s].filter((v) => v === 3).length).toBe(10); expect([...s].filter((v) => v === 2).length).toBe(2);   // the other ten share the body colour, across 90° edges
+  });
+  it('sphere brush also takes surfaces that face away; the circle brush only those facing the click', () => {
+    const d = defaultDesign('vase'), mk = (s: boolean) => { const r = newRegion('brush', d, 2); r.strokes = [{ r: 8, part: 'piece', p: [5, 5, 10, 0, 0, 1], ...(s ? { s: true } : {}) }]; return [...paint(r)].filter((v) => v === 2).length; };
+    expect(mk(false)).toBe(2); expect(mk(true)).toBeGreaterThan(2);
+  });
 });
