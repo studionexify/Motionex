@@ -12,7 +12,8 @@ type Shape = ReturnType<Kernel['makeBaseBox']>;
 export interface CadPart { name: string; shape: Shape; dx: number; dy: number }
 export interface CadSet { parts: CadPart[]; reports: Record<string, unknown>; supported: boolean; reason?: string }
 export type TessQuality = 'view' | 'export';
-const TOL: Record<TessQuality, [number, number]> = { view: [0.02, 0.12], export: [0.008, 0.08] };
+// view: 0.1 mm is finer than a screen pixel at any zoom; 0.02 mm took 25-59 s and 400-600k triangles on rippled vases (measured), 0.12 mm 2-5 s and ~100k.
+const TOL: Record<TessQuality, [number, number]> = { view: [0.1, 0.35], export: [0.008, 0.08] };
 /** Mesh-export detail: fast = small, quick files for slicing; standard = the default; fine = the smoothest surface (big files, slow). */
 export type ExportDetail = 'fast' | 'standard' | 'fine';
 /** Export meshing rungs, coarse to fine (tolerance mm, angular rad). */
