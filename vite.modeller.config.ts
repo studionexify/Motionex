@@ -17,7 +17,7 @@ export default defineConfig({
   worker: { format: 'iife', plugins: () => [noInlineWasm()] },
   build: {
     outDir: '../dist-modeller', emptyOutDir: true, chunkSizeWarningLimit: 6000, cssCodeSplit: false, minify: 'esbuild',
-    lib: { entry: 'main.ts', formats: ['iife'], name: 'MotionexModeller', fileName: () => 'modeller.js' },
+    lib: { entry: 'main.ts', formats: ['iife'], name: 'Modeller', fileName: () => 'modeller.js' },
   },
   define: { 'process.env.NODE_ENV': '"production"' },
 });

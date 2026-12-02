@@ -231,7 +231,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         { label: 'Open design file…', act: () => designFile.click() },
         { sep: true },
         { label: 'Save to library', kbd: 'Ctrl+S', act: () => saveB.click() },
-        { label: 'Save design file', act: () => void saveFile(`${fileBase()}.json`, new TextEncoder().encode(JSON.stringify({ app: 'motionex-modeller', version: 1, design: S.design, color: S.color }))) },
+        { label: 'Save design file', act: () => void saveFile(`${fileBase()}.json`, new TextEncoder().encode(JSON.stringify({ app: 'modeller', version: 1, design: S.design, color: S.color }))) },
         { sep: true },
         { label: 'Export…', kbd: 'Ctrl+E', act: () => openExport() },
       ]],
@@ -292,7 +292,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   let helpFocus = '';
   const top = M
     ? h('header', { class: 'mxs-top' },
-      h('div', { class: 'mxs-tleft' }, h('div', { class: 'mxs-brand' }, h('span', { class: 'mxs-logo' }, 'M'), h('b', {}, 'Motionex'), h('small', {}, 'Modeller')), menuBar(), h('span', { class: 'mxs-popwrap mxs-setwrap' }, settingsPop)),
+      h('div', { class: 'mxs-tleft' }, h('div', { class: 'mxs-brand' }, h('span', { class: 'mxs-logo' }, 'M'), h('b', {}, 'Modeller')), menuBar(), h('span', { class: 'mxs-popwrap mxs-setwrap' }, settingsPop)),
       h('div', { class: 'mxs-tgroup mxs-tmid' }, undoB, redoB, nameIn, saveB),
       h('div', { class: 'mxs-tgroup mxs-right' }, backB, surpriseB, themeB, topExport))
     : h('header', { class: 'mxs-top' },
@@ -1521,14 +1521,14 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       }
       const backup = M ? (() => {
         const out = h('button', { class: 'mxs-btn mxs-sm' }, icon('export', 13), 'Back up library');
-        out.onclick = async () => { const l = await libGet(); void saveOut(out, `modeller-library-${new Date().toISOString().slice(0, 10)}.json`, new TextEncoder().encode(JSON.stringify({ app: 'motionex-modeller', version: 1, pieces: l }))); };
+        out.onclick = async () => { const l = await libGet(); void saveOut(out, `modeller-library-${new Date().toISOString().slice(0, 10)}.json`, new TextEncoder().encode(JSON.stringify({ app: 'modeller', version: 1, pieces: l }))); };
         const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Restore library file' }) as HTMLInputElement;
         const inn = h('button', { class: 'mxs-btn mxs-sm' }, 'Restore from file'); inn.onclick = () => file.click();
         file.onchange = async () => {
           const f = file.files?.[0]; if (!f) return;
           try {
             const j = JSON.parse(await f.text()) as { app?: string; pieces?: Saved[] };
-            if (j.app !== 'motionex-modeller' || !Array.isArray(j.pieces)) throw new Error('not a Modeller backup');
+            if ((j.app !== 'modeller' && j.app !== 'motionex-modeller') || !Array.isArray(j.pieces)) throw new Error('not a Modeller backup');
             const have = await libGet(), ids = new Set(j.pieces.map((x) => x.id));
             await libSet([...j.pieces, ...have.filter((x) => !ids.has(x.id))].slice(0, 500)); renderPage();
           } catch { flash(inn, 'Not a Modeller backup'); }
@@ -1587,7 +1587,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       else if (!setup) { const m = h('button', { class: 'mxs-btn' }, icon('plus', 13), 'Add or manage printers…'); m.onclick = () => host.manage(); page.append(m); }
     } else if (S.rail === 'help') {
       const qa: [string, string][] = M ? [
-        ['What is the Modeller?', 'The product generator of Motionex without the printing side. Pick a family (vase, pendant, table shade, bowl, coasters), shape it, give it a relief, and download the model. It makes 3D models only: no toolpaths, motions or G-code.'],
+        ['What is the Modeller?', 'Modeller designs 3D-printable pieces: pick a family (vase, pendant, table shade, bowl, coasters), shape it, add a relief and colours, and download the model as STEP, 3MF, STL and more. It makes models only: no toolpaths, motions or G-code.'],
         ['Which formats?', 'STEP for CAD (exact surfaces), and 3MF, STL binary or text, OBJ, PLY and AMF for meshes. Every file is built at full quality when you press Download or choose File, Export as.'],
         ['Coasters', 'Make a case and N plates. In 3MF, OBJ and AMF each plate and the case are separate objects; in STL and PLY they are one mesh. You can also export one plate or only the case.'],
         ['Lamps', 'Pendants and table shades get a holder seat sized for real lamp holders and bulbs. A table shade also has a stand: switch Part to Stand under Lamp fitting and export it as its own file.'],
@@ -1801,7 +1801,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
 function hexRgb(hex: string): [number, number, number] { const n = parseInt(hex.slice(1), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; }
 function inPoly(x: number, y: number, pts: [number, number][]) { let inside = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside; } return inside; }
 function addKids(el: HTMLElement, ...kids: (Node | string | null | false)[]) { for (const k of kids) if (k !== null && k !== false) el.append(k); }
-function slug(s: string) { return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'motionex'; }
+function slug(s: string) { return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'modeller'; }
 function download(name: string, blob: Blob) { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); }
 function flash(b: HTMLButtonElement, text: string) { const old = [...b.childNodes]; b.textContent = text; setTimeout(() => { b.textContent = ''; b.append(...old); }, 1400); }
 async function copy(b: HTMLButtonElement, text: string) { try { await navigator.clipboard.writeText(text); flash(b, 'Copied'); } catch { flash(b, 'Copy blocked here'); } }

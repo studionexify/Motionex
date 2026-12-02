@@ -45,8 +45,8 @@ export function writeStep(solids: CadSolid[], base: string): Uint8Array {
     return add(`B_SPLINE_SURFACE_WITH_KNOTS('',${s.du},${s.dv},(${rows.join(',')}),.UNSPECIFIED.,.F.,.F.,.F.,(${ints(mu.mults)}),(${ints(mv.mults)}),(${reals(mu.knots)}),(${reals(mv.knots)}),.UNSPECIFIED.)`);
   };
 
-  out.push('ISO-10303-21;', 'HEADER;', `FILE_DESCRIPTION(('Motionex Modeller B-rep model, millimetres'),'2;1');`,
-    `FILE_NAME(${q(`${base}.step`)},'${new Date().toISOString().slice(0, 19)}',('Motionex'),(''),'Motionex Modeller','Motionex Modeller','');`,
+  out.push('ISO-10303-21;', 'HEADER;', `FILE_DESCRIPTION(('Modeller B-rep model, millimetres'),'2;1');`,
+    `FILE_NAME(${q(`${base}.step`)},'${new Date().toISOString().slice(0, 19)}',('Modeller'),(''),'Modeller','Modeller','');`,
     `FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 3 1 1 1 }'));`, 'ENDSEC;', 'DATA;');
   const app = add(`APPLICATION_CONTEXT('core data for automotive mechanical design processes')`);
   add(`APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#${app})`);

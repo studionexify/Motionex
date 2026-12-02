@@ -1,4 +1,4 @@
-// Motionex Modeller: the product generator (vases, pendants, table shades with stands, bowls, coaster sets)
+// Modeller: the product generator (vases, pendants, table shades with stands, bowls, coaster sets)
 // without motions, slicing or printers. Designs are CAD (B-rep); exports STEP (CAD) plus STL, 3MF, OBJ, PLY and AMF (mesh). Runs as one self-contained page.
 import JSZip from 'jszip';
 import { mountStudio } from '../src/workbench/studio';

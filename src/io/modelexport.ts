@@ -70,7 +70,7 @@ const normal = (p: ArrayLike<number>, k: number): [number, number, number] => {
 
 export function stlBinary(soup: Float32Array): Uint8Array {
   const n = soup.length / 9, buf = new ArrayBuffer(84 + n * 50), v = new DataView(buf);
-  enc.encodeInto('Motionex Modeller', new Uint8Array(buf, 0, 80));
+  enc.encodeInto('Modeller', new Uint8Array(buf, 0, 80));
   v.setUint32(80, n, true);
   let o = 84;
   for (let t = 0; t < n; t++) {
@@ -97,7 +97,7 @@ export function stlAscii(solids: Solid[]): Uint8Array {
 }
 
 export function obj(solids: Solid[], title: string): Uint8Array {
-  const out: string[] = [`# ${title}\n# Motionex Modeller · units: millimetres · z up\n`];
+  const out: string[] = [`# ${title}\n# Modeller · units: millimetres · z up\n`];
   let base = 1;
   for (const s of solids) {
     const w = weld(s.soup);
@@ -111,7 +111,7 @@ export function obj(solids: Solid[], title: string): Uint8Array {
 
 export function ply(solids: Solid[]): Uint8Array {
   const w = weld(merged(solids)), nv = w.verts.length / 3, nt = w.tris.length / 3;
-  const head = enc.encode(`ply\nformat binary_little_endian 1.0\ncomment Motionex Modeller, millimetres, z up\nelement vertex ${nv}\nproperty float x\nproperty float y\nproperty float z\nelement face ${nt}\nproperty list uchar uint vertex_indices\nend_header\n`);
+  const head = enc.encode(`ply\nformat binary_little_endian 1.0\ncomment Modeller, millimetres, z up\nelement vertex ${nv}\nproperty float x\nproperty float y\nproperty float z\nelement face ${nt}\nproperty list uchar uint vertex_indices\nend_header\n`);
   const buf = new ArrayBuffer(head.length + nv * 12 + nt * 13), v = new DataView(buf);
   new Uint8Array(buf).set(head);
   let o = head.length;
@@ -168,7 +168,7 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
   const types = (extra = '') => `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>${extra}</Types>`;
   const welded = solids.map((s) => weld(s.soup, s.slots));
   if (!painted) {
-    const out: string[] = [`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="${CORE}">\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Application">Motionex Modeller</metadata>\n <resources>\n`];
+    const out: string[] = [`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="${CORE}">\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Application">Modeller</metadata>\n <resources>\n`];
     solids.forEach((s, i) => out.push(`  <object id="${i + 1}" name="${esc(s.name)}" type="model">\n${meshXml(welded[i], false)}\n  </object>\n`));
     out.push(' </resources>\n <build>\n'); solids.forEach((_, i) => out.push(`  <item objectid="${i + 1}"/>\n`)); out.push(' </build>\n</model>\n');
     z.file('[Content_Types].xml', types());
@@ -182,7 +182,7 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const s of solids) for (let k = 0; k < s.soup.length; k += 3) { x0 = Math.min(x0, s.soup[k]); x1 = Math.max(x1, s.soup[k]); y0 = Math.min(y0, s.soup[k + 1]); y1 = Math.max(y1, s.soup[k + 1]); }
   const tx = 128 - (x0 + x1) / 2, ty = 128 - (y0 + y1) / 2, I = '1 0 0 0 1 0 0 0 1';
-  const head = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="${CORE}" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="${PROD}" requiredextensions="p">\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Application">BambuStudio-${BAMBU_VERSION}</metadata>\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Designer">Motionex Modeller</metadata>\n`;
+  const head = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="${CORE}" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="${PROD}" requiredextensions="p">\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Application">BambuStudio-${BAMBU_VERSION}</metadata>\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Designer">Modeller</metadata>\n`;
   const bases = pal.slice(0, nF).map((c, i) => `<base name="Colour ${i + 1}" displaycolor="${c}FF"/>`).join('');
   const root: string[] = [head, ' <resources>\n'], rels: string[] = [], cfg: string[] = [];
   solids.forEach((s, i) => {

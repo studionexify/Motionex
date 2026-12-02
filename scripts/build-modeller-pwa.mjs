@@ -14,7 +14,7 @@ const index = `<!doctype html>
 </head><body>${fragment}</body></html>`;
 writeFileSync(new URL('index.html', out), index);
 writeFileSync(new URL('manifest.webmanifest', out), JSON.stringify({
-  name: 'Motionex Modeller', short_name: 'Modeller', description: 'Design and export 3D-printable vases, lamps, bowls and coasters. Works offline.',
+  name: 'Modeller', short_name: 'Modeller', description: 'Design and export 3D-printable vases, lamps, bowls and coasters. Works offline.',
   start_url: './', scope: './', id: './', display: 'standalone', orientation: 'any', background_color: '#1d2026', theme_color: '#1d2026', categories: ['design', 'productivity'],
   icons: [
     { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
