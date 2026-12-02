@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
+import type { ExportDetail } from '../cad/coasterMesh';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { checkExportFile, isCadFormat, writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
 import { writeStep } from '../io/step';
@@ -339,7 +340,7 @@ export class StudioView {
     return new Promise((ok, no) => { w.onmessage = (e) => { w.terminate(); if (e.data.ok) ok(e.data.stl); else no(new Error(e.data.error)); }; w.postMessage({ id, kind: 'stl', design: JSON.parse(JSON.stringify(d)) }); });
   }
   /** Model file (STEP, STL, 3MF, OBJ, PLY, AMF). The kernel worker that built the view is reused when it is idle (nothing restarts, solids are cached). */
-  exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all'): Promise<ExportFile> {
+  exportFile(d: Design, format: ModelFormat, base: string, scope: ExportScope = 'all', detail: ExportDetail = 'standard'): Promise<ExportFile> {
     if (!this.meshWorker) return isCadFormat(format) ? Promise.resolve({ name: `${base}.step`, data: writeStep(cadSolids(d, scope), base), mime: 'model/step' }) : writeModel(exportSolids(d, scope), format, base, d.paint ? { palette: d.paint.palette } : undefined);
     const wantsKernel = this.cadAvail();
     const reuse = wantsKernel && !!this.cadWorker && this.cadState === 'ready' && !this.cadBusy;
@@ -359,7 +360,7 @@ export class StudioView {
         no(new Error('Export cancelled'));
       };
       w.onerror = (e) => end(new Error(e.message || 'Export failed'));
-      const send = () => w.postMessage({ id: -1, kind: 'file', design: JSON.parse(JSON.stringify(d)), format, base, scope });
+      const send = () => w.postMessage({ id: -1, kind: 'file', design: JSON.parse(JSON.stringify(d)), format, base, scope, detail });
       w.onmessage = (e) => {
         const m = e.data;
         if (m?.kind === 'progress') { this.onProgress?.({ job: 'export', label: m.label, overall: m.overall }); return; }

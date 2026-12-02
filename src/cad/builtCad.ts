@@ -4,7 +4,7 @@ import { paintActive, triangleSlots, type PartRange } from '../workbench/paint';
 import type { BuiltMesh, ExportScope, ExportSolid } from '../workbench/meshbuild';
 import type { Kernel } from './kernel';
 type Shape = ReturnType<Kernel['makeBaseBox']>;
-import { coasterSolids, scopeParts, scopePlates, tessellate, type CadPart, type CadSet, type TessQuality } from './coasterMesh';
+import { coasterSolids, scopeParts, scopePlates, tessellate, type CadPart, type CadSet, type ExportDetail, type TessQuality } from './coasterMesh';
 
 interface Placed { name: string; pos: Float32Array; normal: Float32Array; idx: Uint32Array; edges: Float32Array; dx: number; dy: number }
 const place = (t: ReturnType<typeof tessellate>, dx: number, dy: number, tris?: Uint32Array) => {
@@ -47,10 +47,10 @@ export function cadBuiltMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & 
 }
 
 /** Mesh-format export solids tessellated from the CAD solids: one watertight solid per part (the case's floor/wall split only drives colours). */
-export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope): ExportSolid[] {
+export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope, detail: ExportDetail = 'standard'): ExportSolid[] {
   const set = coasterSolids(K, d, scopePlates(d, scope)), F = d.coaster!.floor;
   return scopeParts(set, scope).map((p) => {
-    const t = tessellate(p.shape, 'export'), order: number[] = [];
+    const t = tessellate(p.shape, 'export', detail), order: number[] = [];
     let nFloor = 0;
     if (p.name === 'case') {
       for (let f = 0; f + 1 < t.faceStart.length; f++) if (t.faceZ[f] <= F + 1e-6) order.push(...Array.from(t.idx.subarray(t.faceStart[f], t.faceStart[f + 1])));
@@ -117,11 +117,11 @@ export async function cadRevolvedMesh(K: Kernel, d: Design, q: TessQuality): Pro
   for (const t of ts) { for (let i = 0; i < t.idx.length; i++) { const v = t.idx[i] * 3; position.set(t.pos.subarray(v, v + 3), o); normal.set(t.normal.subarray(v, v + 3), o); o += 3; } edges.set(t.edges, eo); eo += t.edges.length; }
   return { position, normal, src: new Uint32Array(n), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: n / 3, ranges: [{ part: 'piece', from: 0, to: n / 3, ox: 0, oy: 0 }], edges, cad: {} };
 }
-export async function cadRevolvedExportSolids(K: Kernel, d: Design): Promise<ExportSolid[]> {
+export async function cadRevolvedExportSolids(K: Kernel, d: Design, detail: ExportDetail = 'standard'): Promise<ExportSolid[]> {
   const shapes = await revolvedShapes(K, d);
   progress('Meshing the model', 0);
   return shapes.map((s, i) => {
-    const t = tessellate(s, 'export'), soup = new Float32Array(t.idx.length * 3);
+    const t = tessellate(s, 'export', detail), soup = new Float32Array(t.idx.length * 3);
     for (let k = 0; k < t.idx.length; k++) { const v = t.idx[k] * 3; soup[k * 3] = t.pos[v]; soup[k * 3 + 1] = t.pos[v + 1]; soup[k * 3 + 2] = t.pos[v + 2]; }
     const part = i === 0 ? 'piece' : 'seat';
     return { name: i === 0 ? (d.name || 'piece') : `${d.name || 'piece'}-seat`, part, soup, slots: paintActive(d) ? triangleSlots(d, soup, [{ part: 'piece', from: 0, to: soup.length / 9, ox: 0, oy: 0 }]) : undefined };

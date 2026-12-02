@@ -7,10 +7,11 @@ import { kernelLoaded, loadKernel, type Kernel } from '../cad/kernel';
 import { cadBuiltMesh, cadExportSolids, cadFamily, cadRevolvedExportSolids, cadRevolvedMesh, cadRevolvedStepBytes, cadStepBytes, cadUnsupported, isRevolved } from '../cad/builtCad';
 import { progress, setProgressSink } from '../cad/progress';
 import { relieflistAllowed } from '../cad/allowed';
+import type { ExportDetail } from '../cad/coasterMesh';
 let K: Kernel | null = null;
 let curId = 0;
 setProgressSink((label, overall) => (self as any).postMessage({ kind: 'progress', id: curId, label, overall }));
-self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope }>) => {
+self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope; detail?: ExportDetail }>) => {
   const { id, kind, design, quality = 'view', key = '' } = e.data;
   curId = id;
   try {
@@ -37,7 +38,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
     }
     if (kind === 'file' && K && isRevolved(design) && !isCadFormat(e.data.format ?? 'stl') && !relieflistAllowed(design)) {
       const base = e.data.base ?? 'model';
-      const f = await writeModel(await cadRevolvedExportSolids(K, design), (e.data.format ?? 'stl') as never, base, design.paint ? { palette: design.paint.palette } : undefined);
+      const f = await writeModel(await cadRevolvedExportSolids(K, design, e.data.detail), (e.data.format ?? 'stl') as never, base, design.paint ? { palette: design.paint.palette } : undefined);
       (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
     }
     if (kind === 'file' && K && cadFamily(design) && !isRevolved(design) && !cadUnsupported(K, design)) {
@@ -45,7 +46,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
       const base = e.data.base ?? 'model', fmt = e.data.format ?? 'stl';
       const f = isCadFormat(fmt)
         ? { name: `${base}.step`, data: await cadStepBytes(K, design, e.data.scope ?? 'all'), mime: 'model/step' }
-        : await writeModel(cadExportSolids(K, design, e.data.scope ?? 'all'), fmt, base, design.paint ? { palette: design.paint.palette } : undefined);
+        : await writeModel(cadExportSolids(K, design, e.data.scope ?? 'all', e.data.detail), fmt, base, design.paint ? { palette: design.paint.palette } : undefined);
       (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
     }
     if (kind === 'file') {

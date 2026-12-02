@@ -13,9 +13,20 @@ export interface CadPart { name: string; shape: Shape; dx: number; dy: number }
 export interface CadSet { parts: CadPart[]; reports: Record<string, unknown>; supported: boolean; reason?: string }
 export type TessQuality = 'view' | 'export';
 const TOL: Record<TessQuality, [number, number]> = { view: [0.02, 0.12], export: [0.008, 0.08] };
-/** Export meshing rungs, coarse to fine (tolerance mm, angular rad), and the most triangles one part may have (about a 40 MB STL). */
-export const EXPORT_LADDER: [number, number][] = [[0.06, 0.2], [0.024, 0.14], [0.008, 0.08]];
-export const EXPORT_TRIANGLES = 800_000;
+/** Mesh-export detail: fast = small, quick files for slicing; standard = the default; fine = the smoothest surface (big files, slow). */
+export type ExportDetail = 'fast' | 'standard' | 'fine';
+/** Export meshing rungs, coarse to fine (tolerance mm, angular rad). */
+export const EXPORT_LADDER: [number, number][] = [[0.15, 0.35], [0.06, 0.2], [0.024, 0.14], [0.008, 0.08]];
+/** The most triangles one part may have: about a 12 MB, 40 MB or 120 MB STL. */
+export const EXPORT_BUDGET: Record<ExportDetail, number> = { fast: 250_000, standard: 800_000, fine: 2_500_000 };
+export const EXPORT_TRIANGLES = EXPORT_BUDGET.standard;
+/** Which rung to mesh at, from the triangle count of the coarsest rung (n0): the finest rung predicted to fit the budget
+ *  (triangles grow about 1 / tolerance). Always at least the coarsest rung. */
+export function exportRung(n0: number, detail: ExportDetail): number {
+  let r = 0;
+  for (let k = 1; k < EXPORT_LADDER.length; k++) if (n0 * (EXPORT_LADDER[0][0] / EXPORT_LADDER[k][0]) <= EXPORT_BUDGET[detail]) r = k; else break;
+  return r;
+}
 
 const cache = new Map<string, CadSet>();
 const keyOf = (d: Design) => JSON.stringify({ c: d.coaster, r: { ...d.relief, map: d.relief.map ? d.relief.map.data.length : 0 } });
@@ -43,21 +54,23 @@ export const scopeParts = (set: CadSet, scope: ExportScope) => set.parts.filter(
 export interface Tess { pos: Float32Array; normal: Float32Array; idx: Uint32Array; edges: Float32Array; faceStart: Uint32Array; faceZ: Float32Array }
 /** Triangles (per-face vertices with the kernel's normals), and the B-rep's edge lines. Meshes are cached per shape and quality. */
 const tessCache = new WeakMap<object, Map<string, Tess>>();
-export function tessellate(shape: Shape, q: TessQuality): Tess {
+export function tessellate(shape: Shape, q: TessQuality, detail: ExportDetail = 'standard'): Tess {
   let m = tessCache.get(shape); if (!m) { m = new Map(); tessCache.set(shape, m); }
-  const hit = m.get(q); if (hit) return hit;
+  const ck = q === 'export' ? `export:${detail}` : q, hit = m.get(ck); if (hit) return hit;
   progress('Meshing the model', 0);
   let [tolerance, angularTolerance] = TOL[q];
   let me: any;   // eslint-disable-line @typescript-eslint/no-explicit-any
   if (q === 'export') {
     // A dense relief (ribs, waves) meshed at the finest tolerance is millions of triangles: files of hundreds of MB that slicers
-    // (Bambu Studio, Orca) cannot load. Mesh coarse to fine and keep the finest rung whose triangle count stays within budget;
-    // triangles grow about 1 / tolerance, so the next rung is predicted from the last one and never built when it would not fit.
-    for (let r = 0; r < EXPORT_LADDER.length; r++) {
-      const [t, a] = EXPORT_LADDER[r];
-      me = (shape as any).mesh({ tolerance: t, angularTolerance: a }); tolerance = t; angularTolerance = a;   // eslint-disable-line @typescript-eslint/no-explicit-any
-      const n = me.triangles.length / 3;
-      if (r + 1 < EXPORT_LADDER.length && n * (t / EXPORT_LADDER[r + 1][0]) > EXPORT_TRIANGLES) break;
+    // (Bambu Studio, Orca) cannot load, and minutes of meshing. Mesh once at the coarsest rung, predict from its triangle count the
+    // finest rung that fits the detail's budget, and mesh only that one (a rung that still overshoots is stepped back from).
+    const meshAt = (r: number) => { const [t, a] = EXPORT_LADDER[r]; tolerance = t; angularTolerance = a; return (shape as any).mesh({ tolerance: t, angularTolerance: a }); };   // eslint-disable-line @typescript-eslint/no-explicit-any
+    let r = 0; me = meshAt(0);
+    const want = exportRung(me.triangles.length / 3, detail);
+    if (want > 0) {
+      r = want; me = meshAt(r);
+      while (r > 1 && me.triangles.length / 3 > EXPORT_BUDGET[detail] * 1.25) { r--; me = meshAt(r); }
+      if (r === 1 && me.triangles.length / 3 > EXPORT_BUDGET[detail] * 1.25) { r = 0; me = meshAt(0); }
     }
   } else me = (shape as any).mesh({ tolerance, angularTolerance });   // eslint-disable-line @typescript-eslint/no-explicit-any
   const ed = (shape as any).meshEdges({ tolerance, angularTolerance });   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -89,7 +102,7 @@ export function tessellate(shape: Shape, q: TessQuality): Tess {
     for (let i = g.start; i + 1 < g.start + g.count; i++) out.push(lines[i * 3], lines[i * 3 + 1], lines[i * 3 + 2], lines[i * 3 + 3], lines[i * 3 + 4], lines[i * 3 + 5]);
   }
   const t: Tess = { pos: Float32Array.from(me.vertices), normal: Float32Array.from(me.normals), idx: Uint32Array.from(me.triangles), edges: Float32Array.from(out), faceStart, faceZ };
-  m.set(q, t); return t;
+  m.set(ck, t); return t;
 }
 void caseHeight;
 export type { PlateReport };
