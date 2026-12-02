@@ -143,7 +143,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   if (S.printer && (!S.printer.nozzle || (S.printer.kind === 'profile' && !PRINTERS.some((p) => p.id === S.printer!.id && p.nozzles.includes(S.printer!.nozzle))))) S.printer = null;
   S.activeZone = S.zones[0]?.id ?? null;
   // Modeller paint tool (Bambu Studio style): tool type and its settings
-  type PaintTool = 'circle' | 'sphere' | 'point' | 'height' | 'fill';
+  type PaintTool = 'circle' | 'sphere' | 'point' | 'height' | 'fill' | 'face';
   let brushSlot = 2, paintDir: 'free' | 'col' | 'ring' = 'free', paintTool: PaintTool = 'circle', fillMode: 'edge' | 'same' = 'edge', fillAngle = 30, heightRange = 2, sectionV = 0;
   const POINT_R = 0.4, brushRadius = () => (paintTool === 'point' ? POINT_R : S.brushR);
   let result: GenResult | null = null, sim: PrintSim | null = null, stale = true, showModel = true, showToolpath = false;
@@ -991,7 +991,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const parts: [string, string][] = d.family === 'coaster' && d.coaster ? [['plates', 'All plates'], ...(d.coaster.caseOn ? [['case', 'Case'] as [string, string]] : []), ...Array.from({ length: d.coaster.count }, (_, k) => [`plate-${k + 1}`, `Plate ${k + 1}`] as [string, string])] : [];
     const FACES: [PaintFace, string][] = [['outer', 'Outside wall'], ['inner', 'Inside wall'], ['top', 'Top / rim'], ['bottom', 'Bottom / base']];
     const list = h('div', { class: 'mxs-regions' });
-    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part', brush: 'Brush', fill: 'Fill' };
+    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part', brush: 'Brush', fill: 'Fill', cadface: 'CAD face' };
     const unit = d.family === 'coaster' && d.coaster ? d.coaster.thickness : d.height;
     P.regions.forEach((r: PaintRegion, i: number) => {
       const on = toggle(() => r.on, (v) => (r.on = v), ch);
@@ -1005,6 +1005,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       if (r.kind === 'stripes') body.push(row('Stripes', num(() => r.count ?? 12, (v) => (r.count = Math.round(v)), 1, 96, 1, '', ch)), row('Stripe width', num(() => (r.duty ?? 0.5) * 100, (v) => (r.duty = v / 100), 5, 95, 1, '%', ch)), row('Turn', num(() => r.phase ?? 0, (v) => (r.phase = v), 0, 360, 1, '°', ch)), d.family !== 'coaster' && d.twist ? row('Follow twist', toggle(() => !!r.follow, (v) => (r.follow = v), ch)) : null);
       if (r.kind === 'face') body.push(row('Face', select(FACES, () => r.face ?? 'outer', (v) => (r.face = v), ch)));
       if (r.kind === 'relief') body.push(row('Which part of the relief', select<'raised' | 'recessed'>([['raised', 'Raised'], ['recessed', 'Carved in']], () => r.relief ?? 'raised', (v) => (r.relief = v), ch)));
+      if (r.kind === 'cadface') body.push(h('p', { class: 'mxs-hint mxs-keep' }, `${r.faces?.length ?? 0} face${r.faces?.length === 1 ? '' : 's'} of the exact model. Click a face with the CAD face tool; click it again to take its colour away.`));
       if (r.kind === 'fill') body.push(h('p', { class: 'mxs-hint mxs-keep' }, `${r.strokes?.length ?? 0} fill${r.strokes?.length === 1 ? '' : 's'}. Use Fill in the brush tool bar, then click a surface.`));
       if (r.kind === 'brush') body.push(h('p', { class: 'mxs-hint mxs-keep' }, `${r.strokes?.length ?? 0} stroke${r.strokes?.length === 1 ? '' : 's'} painted by hand. Paint more with the brush tool on the model.`));
       if (r.kind === 'part') body.push(row('Part', select(parts, () => r.part ?? 'plates', (v) => (r.part = v), ch)));
@@ -1206,7 +1207,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         if (brushSlot > P.palette.length) brushSlot = Math.min(2, P.palette.length);
         toolBar.append(h('span', { class: 'mxs-tsep' }));
         P.palette.forEach((c, i) => { const b = h('button', { class: `mxs-slot${brushSlot === i + 1 ? ' on' : ''}`, style: `background:${c}`, title: i === 0 ? 'Colour 1: the body colour (paints over to erase)' : `Colour ${i + 1}`, 'aria-label': `Brush colour ${i + 1}` }); b.onclick = () => { brushSlot = i + 1; renderTools(); }; toolBar.append(b); });
-        const TOOLS: [PaintTool, string, string][] = [['circle', 'Circle', 'A round dab that follows the surface'], ['sphere', 'Sphere', 'A 3D ball: also paints surfaces behind the one you click'], ['point', 'Fine point', 'A very small dab for exact detail'], ['height', 'Height range', 'Click to colour a band of the piece'], ['fill', 'Fill', 'Colour a connected area']];
+        const TOOLS: [PaintTool, string, string][] = [['circle', 'Circle', 'A round dab that follows the surface'], ['sphere', 'Sphere', 'A 3D ball: also paints surfaces behind the one you click'], ['point', 'Fine point', 'A very small dab for exact detail'], ['height', 'Height range', 'Click to colour a band of the piece'], ['fill', 'Fill', 'Colour a connected area'], ['face', 'CAD face', 'Click a face of the exact model: the whole face takes the colour, and it stays the same face in every export']];
         toolBar.append(h('span', { class: 'mxs-tsep' }));
         for (const [id, label, tip] of TOOLS) { const bt = h('button', { class: `mxs-btn mxs-sm${paintTool === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintTool === id) }, label); bt.onclick = () => { paintTool = id; renderTools(); }; toolBar.append(bt); }
         const slider = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, unit: string, shortLabel = '') => {
@@ -1308,6 +1309,15 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       if (!fr || fr.kind !== 'fill' || fr.slot !== brushSlot || !fr.on) { fr = { ...newRegion('fill', S.design, brushSlot) }; P.regions.push(fr); }
       const q = (v: number) => Math.round(v * 100) / 100;
       fr.strokes!.push({ r: fillAngle, part: hit.part, p: [q(hit.p[0]), q(hit.p[1]), q(hit.p[2]), q(hit.n[0]), q(hit.n[1]), q(hit.n[2])], ...(fillMode === 'same' ? { same: true } : {}) });
+      colourFmt(); changed(true); renderPanel(); return;
+    }
+    if (paintTool === 'face') {   // CAD face: a whole B-rep face, the same one in the view and in every export (vase family; the exact model must be showing)
+      const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
+      const id = view.faceIdOf(hit.tri); if (id === null) { toast('CAD faces are available once the exact model has built (vase, pendant, shade, bowl).'); return; }
+      let fr = P.regions[P.regions.length - 1];
+      if (fr && fr.kind === 'cadface' && fr.faces!.includes(id)) fr.faces = fr.faces!.filter((x) => x !== id);   // a second click on a face takes it back
+      else { if (!fr || fr.kind !== 'cadface' || fr.slot !== brushSlot || !fr.on) { fr = { ...newRegion('cadface', S.design, brushSlot) }; P.regions.push(fr); } fr.faces!.push(id); }
+      P.regions = P.regions.filter((x) => x.kind !== 'cadface' || x.faces!.length);
       colourFmt(); changed(true); renderPanel(); return;
     }
     if (paintTool === 'height') {   // height range: one click colours a band of the piece around the clicked height

@@ -459,7 +459,7 @@ export class StudioView {
   private bvhFor: THREE.BufferGeometry | null = null;
   private triGrid: Map<number, number[]> | null = null; private triGridFor: BuiltMesh | null = null;
   /** What is under the pointer on the model: point and surface normal in design coordinates, and the part (coaster plate, case…). */
-  pickSurface(clientX: number, clientY: number): { p: [number, number, number]; n: [number, number, number]; part: string; ox: number; oy: number } | null {
+  pickSurface(clientX: number, clientY: number): { p: [number, number, number]; n: [number, number, number]; part: string; ox: number; oy: number; tri: number } | null {
     const mesh = this.mesh, m = this.built;
     if (!mesh || !m || !this.showModel) return null;
     if (this.bvhFor !== mesh.geometry) { (mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(mesh.geometry); mesh.raycast = acceleratedRaycast; this.bvhFor = mesh.geometry; }
@@ -474,8 +474,10 @@ export class StudioView {
     let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     const r = (m.ranges ?? []).find((q) => t >= q.from && t < q.to);
     const ox = r?.ox ?? 0, oy = r?.oy ?? 0;
-    return { p: [hit.point.x - ox, hit.point.y - oy, hit.point.z], n: [nx, ny, nz], part: r?.part ?? (this.design && isStandPart(this.design) ? 'stand' : 'piece'), ox, oy };
+    return { p: [hit.point.x - ox, hit.point.y - oy, hit.point.z], n: [nx, ny, nz], part: r?.part ?? (this.design && isStandPart(this.design) ? 'stand' : 'piece'), ox, oy, tri: t };
   }
+  /** Id of the B-rep face a triangle of the exact (CAD) model belongs to, or null while only the quick preview is showing. */
+  faceIdOf(tri: number): number | null { return this.built?.faceIds?.[tri] ?? null; }
   /** Show a brush dab straight away: the triangles within r mm of the point that face the same way take the colour. */
   dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number }, r: number, colour: string, sphere = false, dir?: 'col' | 'ring') {
     const m = this.built, mesh = this.mesh; if (!m || !mesh) return;

@@ -112,21 +112,28 @@ export async function cadRevolvedStepBytes(K: Kernel, d: Design, base: string): 
 export async function cadRevolvedMesh(K: Kernel, d: Design, q: TessQuality): Promise<BuiltMesh & { edges: Float32Array; cad: unknown }> {
   const shapes = await revolvedShapes(K, d);
   progress('Meshing the model', 0);
-  const ts = shapes.map((s) => tessellate(s, q));
+  const ts = shapes.map((s) => tessellate(s, q)), faceIds = new Uint32Array(ts.reduce((a, t) => a + t.idx.length / 3, 0));
+  { let o = 0, base = 0; for (const t of ts) { o = faceIdsInto(t, base, faceIds, o); base += t.faceStart.length - 1; } }
   let n = 0, ne = 0; for (const t of ts) { n += t.idx.length; ne += t.edges.length; }
   const position = new Float32Array(n * 3), normal = new Float32Array(n * 3), edges = new Float32Array(ne);
   let o = 0, eo = 0;
   for (const t of ts) { for (let i = 0; i < t.idx.length; i++) { const v = t.idx[i] * 3; position.set(t.pos.subarray(v, v + 3), o); normal.set(t.normal.subarray(v, v + 3), o); o += 3; } edges.set(t.edges, eo); eo += t.edges.length; }
-  return { position, normal, src: new Uint32Array(n), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: n / 3, ranges: [{ part: 'piece', from: 0, to: n / 3, ox: 0, oy: 0 }], edges, cad: {} };
+  return { position, normal, src: new Uint32Array(n), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: n / 3, ranges: [{ part: 'piece', from: 0, to: n / 3, ox: 0, oy: 0 }], edges, cad: {}, faceIds };
+}
+/** Write the B-rep face id (base + face number) of every triangle of a tessellation into `out` from `o`; returns the next free slot. */
+function faceIdsInto(t: ReturnType<typeof tessellate>, base: number, out: Uint32Array, o: number): number {
+  for (let f = 0; f + 1 < t.faceStart.length; f++) for (let k = t.faceStart[f]; k < t.faceStart[f + 1]; k += 3) out[o++] = base + f;
+  return o;
 }
 export async function cadRevolvedExportSolids(K: Kernel, d: Design, detail: ExportDetail = 'standard'): Promise<ExportSolid[]> {
   const shapes = await revolvedShapes(K, d);
   progress('Meshing the model', 0);
+  let faceBase = 0;
   return shapes.map((s, i) => {
-    const t = tessellate(s, 'export', detail), soup = new Float32Array(t.idx.length * 3);
+    const t = tessellate(s, 'export', detail), soup = new Float32Array(t.idx.length * 3), faceIds = new Uint32Array(t.idx.length / 3), base = faceBase; faceIdsInto(t, base, faceIds, 0); faceBase += t.faceStart.length - 1;
     for (let k = 0; k < t.idx.length; k++) { const v = t.idx[k] * 3; soup[k * 3] = t.pos[v]; soup[k * 3 + 1] = t.pos[v + 1]; soup[k * 3 + 2] = t.pos[v + 2]; }
     const part = i === 0 ? 'piece' : 'seat';
-    return { name: i === 0 ? (d.name || 'piece') : `${d.name || 'piece'}-seat`, part, soup, slots: paintActive(d) ? triangleSlots(d, soup, [{ part: 'piece', from: 0, to: soup.length / 9, ox: 0, oy: 0 }]) : undefined };
+    return { name: i === 0 ? (d.name || 'piece') : `${d.name || 'piece'}-seat`, part, soup, slots: paintActive(d) ? triangleSlots(d, soup, [{ part: 'piece', from: 0, to: soup.length / 9, ox: 0, oy: 0 }], faceIds) : undefined };
   });
 }
 export const isRevolved = (d: Design) => !(d.family === 'coaster' && !!d.coaster);

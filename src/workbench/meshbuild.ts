@@ -62,6 +62,8 @@ export interface BuiltMesh {
   triangles: number;
   /** Printed parts in this mesh (coaster plates and case, stand); absent = one piece. */
   ranges?: PartRange[];
+  /** CAD meshes: the id of the B-rep face each triangle belongs to (the same ids in the view and in every export). */
+  faceIds?: Uint32Array;
   /** True B-rep edges as line segments (x,y,z pairs), when the mesh comes from the CAD kernel. */
   edges?: Float32Array;
 }
@@ -255,5 +257,5 @@ export function exportSolids(d: Design, scope: ExportScope = 'all', q: MeshQuali
 export function meshSlots(d: Design, m: BuiltMesh): Uint8Array | null {
   if (!paintActive(d)) return null;
   const ranges = m.ranges ?? [{ part: isStandPart(d) ? 'stand' : 'piece', from: 0, to: m.position.length / 9, ox: 0, oy: 0 }];
-  return triangleSlots(d, m.position, ranges);
+  return triangleSlots(d, m.position, ranges, m.faceIds);
 }

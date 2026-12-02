@@ -6,7 +6,7 @@ import { surfaceParts, twistAt, type Design } from './design';
 import { weldIds } from '../io/modelexport';
 import type { StepPaint } from '../io/step';
 
-export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part' | 'brush' | 'fill';
+export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part' | 'brush' | 'fill' | 'cadface';
 /** One brush stroke: dabs of radius r (mm) on a part, stored as x,y,z (part coordinates) and the surface normal there.
  *  A fill uses the same shape: one seed (x,y,z,nx,ny,nz) and `r` = the sharpest edge in degrees the fill will not cross. */
 export interface BrushStroke { r: number; part: string; p: number[]; /** sphere brush: also takes surfaces that face away */ s?: boolean; /** 'col': a stripe the full height of the piece; 'ring': a band all the way round */ v?: 'col' | 'ring'; /** fill: spread over triangles that share the seed's colour, ignoring edges */ same?: boolean }
@@ -25,6 +25,8 @@ export interface PaintRegion {
   part?: string;
   /** brush: the strokes */
   strokes?: BrushStroke[];
+  /** cadface: ids of whole B-rep faces of the CAD model (vase family), the same in the view and in every export */
+  faces?: number[];
 }
 export interface PaintSet { palette: string[]; regions: PaintRegion[]; /** Gap fill: patches of one colour smaller than this (mm²) take the colour around them. 0 / unset: off. */ gapArea?: number }
 /** One printed part inside a mesh: its triangle range and where its own origin sits (coaster plates are laid out side by side). */
@@ -41,6 +43,7 @@ export const newRegion = (kind: PaintKind, d: Design, slot = 2): PaintRegion => 
     case 'stripes': return { id, kind, slot, on: true, count: 12, duty: 0.5, phase: 0, follow: true };
     case 'face': return { id, kind, slot, on: true, face: 'inner' };
     case 'relief': return { id, kind, slot, on: true, relief: 'raised' };
+    case 'cadface': return { id, kind, slot, on: true, faces: [] };
     case 'brush': return { id, kind, slot, on: true, strokes: [] };
     case 'fill': return { id, kind, slot, on: true, strokes: [] };
     default: return { id, kind: 'part', slot, on: true, part: d.family === 'coaster' ? 'plates' : d.family === 'shade' ? 'piece' : 'piece' };
@@ -57,7 +60,7 @@ export const partMatches = (want: string | undefined, part: string) =>
   want === 'plates' ? part.startsWith('plate-') : want === 'case' ? part.startsWith('case') : want ? want === part : true;
 
 /** Palette slot (1-based) of every triangle of a soup (9 floats per triangle, design coordinates, z up). */
-export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRange[]): Uint8Array {
+export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRange[], faceIds?: ArrayLike<number>): Uint8Array {
   const n = soup.length / 9, out = new Uint8Array(n).fill(1);
   const regs = activeRegions(d);
   if (!regs.length || !ranges.length) return out;
@@ -68,7 +71,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
   const thr = 0.25 * Math.abs(d.relief.depth), TAU = Math.PI * 2;
   const masks = new Map<string, Uint8Array>();
   if (regs.some((r) => r.kind === 'brush' && r.strokes?.length)) brushMasks(soup, ranges, regs, masks);
-  if (regs.some((r) => r.kind === 'fill' && r.strokes?.length)) fillMasks(d, soup, ranges, regs, masks);
+  if (regs.some((r) => r.kind === 'fill' && r.strokes?.length)) fillMasks(d, soup, ranges, regs, masks, faceIds);
   let ri = 0;
   for (let t = 0; t < n; t++) {
     while (ri < ranges.length - 1 && t >= ranges[ri].to) ri++;
@@ -99,6 +102,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
           break;
         case 'part': hit = partMatches(r.part, R.part); break;
         case 'brush': case 'fill': hit = masks.get(r.id)?.[t] === 1; break;
+        case 'cadface': hit = !!faceIds && !!r.faces?.includes(faceIds[t]); break;
       }
       if (hit) slot = r.slot;
     }
@@ -190,14 +194,14 @@ function meshGraph(soup: ArrayLike<number>, ranges: PartRange[]) {
   return { n, nrm, cen, part, nb };
 }
 
-function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
+function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>, faceIds?: ArrayLike<number>) {
   const { n, nrm, cen, part, nb } = meshGraph(soup, ranges);
   const rIndex = new Map(ranges.map((r, i) => [r.part, i]));
   regs.forEach((r, idx) => {
     if (r.kind !== 'fill' || !r.strokes?.length) return;
     const m = new Uint8Array(n), queue = new Int32Array(n);
     // 'connected same colour' reads the colours painted so far, so it is worked out from the regions before this one
-    const before = r.strokes.some((x) => x.same) ? triangleSlots({ ...d, paint: { ...d.paint!, regions: regs.slice(0, idx) } }, soup, ranges) : null;
+    const before = r.strokes.some((x) => x.same) ? triangleSlots({ ...d, paint: { ...d.paint!, regions: regs.slice(0, idx) } }, soup, ranges, faceIds) : null;
     for (const st of r.strokes) {
       const pi = rIndex.get(st.part); if (pi === undefined || st.p.length < 6) continue;
       const [px, py, pz, sx, sy, sz] = st.p, cosA = Math.cos((Math.max(1, st.r) * Math.PI) / 180);
