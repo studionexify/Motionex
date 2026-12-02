@@ -8,7 +8,7 @@ import { checkExportFile, stlBinary, writeModel } from '../../src/io/modelexport
 
 describe('file check', () => {
   it('passes a good STL and 3MF, refuses empty, truncated, oversized files', async () => {
-    const soup = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1]);
+    const soup = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0,  0, 0, 0, 0, 0, 1, 1, 0, 0,  0, 0, 0, 0, 1, 0, 0, 0, 1,  1, 0, 0, 0, 0, 1, 0, 1, 0]);
     const stl = stlBinary(soup);
     expect(checkExportFile('stl', { data: stl })).toBeNull();
     expect(checkExportFile('stl', { data: stl.subarray(0, stl.length - 50) })).toMatch(/incomplete/);
