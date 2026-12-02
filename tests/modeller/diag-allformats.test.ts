@@ -28,7 +28,7 @@ it.skipIf(!process.env.STEP_DIAG)('all formats', async () => {
     const d = defaultDesign(fam); edit(d); const t0 = Date.now();
     const revolved = !cadFamily(d);
     const solids = revolved ? await cadRevolvedExportSolids(K, d) : cadExportSolids(K, d, 'all');
-    for (const fmt of FORMATS) {
+    for (const fmt of FORMATS.filter((x) => x !== 'stpz')) {   // (the gzip STEP is the STEP above, compressed in the viewport)
       const base = exportName(d);
       let f: { name: string; data: Uint8Array };
       if (fmt === 'step') f = { name: `${base}.step`, data: revolved ? await cadRevolvedStepBytes(K, d, base) : await cadStepBytes(K, d, 'all') };

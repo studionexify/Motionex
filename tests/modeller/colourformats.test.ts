@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { DOMParser as XmlDom } from '@xmldom/xmldom';
-import { weld, writeModel, type Solid } from '../../src/io/modelexport';
+import { gzipStep, weld, writeModel, type Solid } from '../../src/io/modelexport';
 
 // a unit cube, 12 triangles; the top two (z = 1) are slot 2, the rest slot 1
 const cube = (): Solid => {
@@ -61,5 +61,10 @@ describe('colour formats', () => {
   it('OBJ is written Y up: the design\'s height (z) becomes y', async () => {
     const o = dec.decode((await writeModel([{ ...cube(), slots: undefined }], 'obj', 'c')).data), ys = [...o.matchAll(/^v \S+ (\S+) \S+$/gm)].map((m) => +m[1]);
     expect(Math.max(...ys)).toBe(1); expect(Math.min(...ys)).toBe(0);   // the test cube is 1 mm high
+  });
+  it('gzipStep: a .stpZ that inflates back to the same STEP text, much smaller', async () => {
+    const text = 'ISO-10303-21;\n' + '#1=CARTESIAN_POINT(\'\',(1.5,2.5,3.5));\n'.repeat(5000) + 'END-ISO-10303-21;\n', f = await gzipStep({ name: 'p.step', data: new TextEncoder().encode(text), mime: 'model/step' });
+    expect(f.name).toBe('p.stpZ'); expect(f.data.length).toBeLessThan(text.length / 10);
+    expect(await new Response(new Blob([f.data as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).text()).toBe(text);
   });
 });

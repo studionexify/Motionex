@@ -13,10 +13,11 @@ export interface Solid {
 export interface ModelColours { palette: string[] }
 export type MeshFormat = 'stl' | 'stl-ascii' | '3mf' | 'obj' | 'ply' | 'amf' | 'glb' | 'dae' | 'fbx';
 /** CAD formats hold exact surfaces (B-rep), written from the CAD model, never from triangles. */
-export type CadFormat = 'step';
+export type CadFormat = 'step' | 'stpz';
 export type ModelFormat = MeshFormat | CadFormat;
-export const isCadFormat = (f: ModelFormat): f is CadFormat => f === 'step';
+export const isCadFormat = (f: ModelFormat): f is CadFormat => f === 'step' || f === 'stpz';
 export const FORMATS: { id: ModelFormat; label: string; ext: string; hint: string; kind: 'cad' | 'mesh' }[] = [
+  { id: 'stpz', label: 'STEP (gzip)', ext: 'stpZ', kind: 'cad', hint: 'The same STEP file, gzip-compressed (about a fifth of the size: a rippled vase goes from about 10 MB to 2 MB). Opens in FreeCAD and the tools that read .stpZ; otherwise unzip it to get the .step.' },
   { id: 'step', label: 'STEP', ext: 'step', kind: 'cad', hint: 'CAD solid with exact surfaces and edges, in millimetres. Opens in Fusion, SolidWorks, FreeCAD, Onshape, Rhino. Walls are NURBS surfaces fitted to the design.' },
   { id: 'stl', label: 'STL', ext: 'stl', kind: 'mesh', hint: 'Works everywhere. One mesh, no units or names.' },
   { id: '3mf', label: '3MF', ext: '3mf', kind: 'mesh', hint: 'Modern slicer format: millimetre units, each part of a set is its own object.' },
@@ -413,9 +414,15 @@ export function checkExportFile(fmt: ModelFormat, f: { data: Uint8Array }): stri
     if (84 + n * 50 !== b.length) return 'The STL is incomplete (its size does not match its triangle count).';
   } else if (fmt === '3mf') {
     if (b[0] !== 0x50 || b[1] !== 0x4b) return 'The 3MF is not a valid archive.';
-  } else if (fmt === 'step') {
+  } else if (fmt === 'step' || fmt === 'stpz') {
     const tail = new TextDecoder().decode(b.subarray(Math.max(0, b.length - 80)));
     if (!tail.includes('END-ISO-10303-21')) return 'The STEP file is incomplete (it ends early).';
   }
   return null;
+}
+
+/** STEP as .stpZ (gzip, the way ISO 10303-21 compresses it). */
+export async function gzipStep(f: ExportFile): Promise<ExportFile> {
+  const gz = new Uint8Array(await new Response(new Blob([f.data as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  return { name: f.name.replace(/\.step$/i, '.stpZ'), data: gz, mime: 'application/gzip' };
 }

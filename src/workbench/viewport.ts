@@ -9,7 +9,7 @@ import { arcDist } from './paint';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
 import type { ExportDetail } from '../cad/coasterMesh';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { checkExportFile, isCadFormat, writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
+import { checkExportFile, gzipStep, isCadFormat, writeModel, type ExportFile, type ModelFormat } from '../io/modelexport';
 import { writeStep } from '../io/step';
 import { cadSolids } from './cadbuild';
 import { ghosts, isStandPart } from './fitting';
@@ -365,7 +365,7 @@ export class StudioView {
         if (over) return; over = true; this.exportCancel = null; this.onProgress?.(null);
         if (reuse) this.cadBusy = false; else w.terminate();
         const bad = !err && file ? checkExportFile(format, file) : null;
-        if (err) no(err); else if (bad) no(new Error(bad)); else ok(file!);
+        if (err) no(err); else if (bad) no(new Error(bad)); else if (format === 'stpz') void gzipStep(file!).then(ok, no); else ok(file!);
       };
       this.exportCancel = () => {
         if (over) return; over = true; this.exportCancel = null; this.onProgress?.(null); w.terminate();
