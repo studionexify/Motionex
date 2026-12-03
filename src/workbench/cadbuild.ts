@@ -13,6 +13,7 @@ import { floorOf, makeInner, surfaceParts, twistAt, type Design } from './design
 import { isStandPart, seatOf } from './fitting';
 import { exportSolids, finestFeature, type ExportScope } from './meshbuild';
 import { progress } from '../cad/progress';
+import { stepCuts } from './paint';
 
 const TAU = Math.PI * 2;
 type PointFn = (z: number, a: number) => Pt3;
@@ -79,7 +80,7 @@ function fitWall(P: PointFn, zb: number[], ap: ASpec, R: number, o: FitOpts): Wa
 }
 
 // ── topology of one wall
-interface WallTopo { V: CadVertex[][]; H: CadEdge[][]; E: CadEdge[][]; faces: (outward: boolean) => CadFace[] }
+interface WallTopo { V: CadVertex[][]; H: CadEdge[][]; E: CadEdge[][]; faces: (outward: boolean, at?: boolean) => CadFace[] }
 function wallTopo(w: Wall): WallTopo {
   const Kz = w.zb.length - 1, Kp = w.ap.patches.length, V: CadVertex[][] = Array.from({ length: Kz + 1 }, () => new Array(w.ap.ncol)), H: CadEdge[][] = Array.from({ length: Kz + 1 }, () => new Array(Kp)), E: CadEdge[][] = Array.from({ length: Kz }, () => new Array(w.ap.ncol));
   const corner = (s: BSplineSurface, iu: number, iv: number): Pt3 => { const k = (iu * s.nv + iv) * 3; return [s.ctrl[k], s.ctrl[k + 1], s.ctrl[k + 2]]; };
@@ -94,13 +95,13 @@ function wallTopo(w: Wall): WallTopo {
     H[i + 1][j] = { a: V[i + 1][p.c0], b: V[i + 1][p.c1], curve: boundary(s, 'v1') };
     E[i][p.c0] = { a: V[i][p.c0], b: V[i + 1][p.c0], curve: boundary(s, 'u0') };
   }
-  const faces = (outward: boolean): CadFace[] => {
+  const faces = (outward: boolean, at = false): CadFace[] => {
     const out: CadFace[] = [];
     for (let i = 0; i < Kz; i++) for (let j = 0; j < Kp; j++) {
       const c1 = w.ap.patches[j].c1;
       const use = (edge: CadEdge, fwd: boolean): CadUse => ({ edge, fwd });
       const ccw = [use(H[i][j], true), use(E[i][c1], true), use(H[i + 1][j], false), use(E[i][w.ap.patches[j].c0], false)];
-      out.push({ surf: { kind: 'bspline', s: w.S[i][j] }, sense: outward, outer: outward ? ccw : ccw.map((u) => ({ edge: u.edge, fwd: !u.fwd })).reverse(), holes: [] });
+      out.push({ surf: { kind: 'bspline', s: w.S[i][j] }, sense: outward, outer: outward ? ccw : ccw.map((u) => ({ edge: u.edge, fwd: !u.fwd })).reverse(), holes: [], ...(at ? { at: [(w.zb[i] + w.zb[i + 1]) / 2, (w.ap.patches[j].a0 + w.ap.patches[j].a1) / 2] as [number, number] } : {}) });
     }
     return out;
   };
@@ -112,24 +113,27 @@ export interface TubeIn {
   /** z levels cutting the outer / inner wall into patches (first = bottom, last = top; the tops must agree). */
   zo: number[]; zi: number[];
   ap: ASpec; opts: FitOpts;
+  /** mark every face with a point inside it (STEP colours of bands and stripes) */
+  at?: boolean;
 }
 /** A hollow solid: outer wall, inner wall, flat top, flat bottom (a ring when both walls start at the same height, otherwise a base and a floor). */
 export function tube(t: TubeIn): { solid: CadSolid; dev: number; devOuter: number; devInner: number } {
   const wo = fitWall(t.outer, t.zo, t.ap, t.R, t.opts), wi = fitWall(t.inner, t.zi, t.ap, t.R * 0.9, t.opts);
   const to = wallTopo(wo), ti = wallTopo(wi);
   const Ko = t.zo.length - 1, Ki = t.zi.length - 1, Kp = t.ap.patches.length, zTop = t.zo[Ko], zBot = t.zo[0], zFloor = t.zi[0];
-  const faces: CadFace[] = [...to.faces(true).map((f) => ({ ...f, tag: 'outer' as const })), ...ti.faces(false).map((f) => ({ ...f, tag: 'inner' as const }))];
+  const faces: CadFace[] = [...to.faces(true, t.at).map((f) => ({ ...f, tag: 'outer' as const })), ...ti.faces(false, t.at).map((f) => ({ ...f, tag: 'inner' as const }))];
+  const at = (z: number) => (t.at ? { at: [z, NaN] as [number, number] } : {});
   const idx = Array.from({ length: Kp }, (_, j) => j), rev = [...idx].reverse();
   const arcs = (H: CadEdge[], order: number[], fwd: boolean): CadUse[] => order.map((j) => ({ edge: H[j], fwd }));
   const plane = (z: number, nz: number) => ({ kind: 'plane' as const, o: [0, 0, z] as Pt3, n: [0, 0, nz] as Pt3, x: [1, 0, 0] as Pt3 });
   // rim: outer boundary counter-clockwise from above, hole clockwise
-  faces.push({ tag: 'top', surf: plane(zTop, 1), sense: true, outer: arcs(to.H[Ko], idx, true), holes: [arcs(ti.H[Ki], rev, false)] });
+  faces.push({ ...at(zTop), tag: 'top', surf: plane(zTop, 1), sense: true, outer: arcs(to.H[Ko], idx, true), holes: [arcs(ti.H[Ki], rev, false)] });
   if (Math.abs(zFloor - zBot) < 1e-9) {
     // open bottom: ring seen from below, outer clockwise from above, hole counter-clockwise
-    faces.push({ tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [arcs(ti.H[0], idx, true)] });
+    faces.push({ ...at(zBot), tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [arcs(ti.H[0], idx, true)] });
   } else {
-    faces.push({ tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [] });
-    faces.push({ tag: 'inner', surf: plane(zFloor, 1), sense: true, outer: arcs(ti.H[0], idx, true), holes: [] });
+    faces.push({ ...at(zBot), tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [] });
+    faces.push({ ...at(zFloor), tag: 'inner', surf: plane(zFloor, 1), sense: true, outer: arcs(ti.H[0], idx, true), holes: [] });
   }
   return { solid: { name: t.name, part: t.part, faces }, dev: Math.max(wo.dev, wi.dev), devOuter: wo.dev, devInner: wi.dev };
 }
@@ -139,7 +143,7 @@ const DEFAULT_TOL = 0.01;
 export interface CadReport { name: string; dev: number; devOuter: number; devInner: number }
 export const lastReport: { items: CadReport[] } = { items: [] };
 
-function revolved(d: Design, tol = DEFAULT_TOL): CadSolid[] {
+function revolved(d: Design, tol = DEFAULT_TOL, paintCuts = false): CadSolid[] {
   const H = d.height, seat = seatOf(d), open = d.openBottom || !!seat;
   const floor = open ? 0 : floorOf(d);
   const po = surfaceParts(d, 'outer'), pi = surfaceParts(d, 'inner');
@@ -148,12 +152,14 @@ function revolved(d: Design, tol = DEFAULT_TOL): CadSolid[] {
     return [r * Math.cos(th), r * Math.sin(th), z];
   };
   const kinks = d.smoothing < 0.9 ? d.profile.map((p) => p.t * H).filter((z) => z > 0.02 * H && z < 0.98 * H).sort((x, y) => x - y) : [];
-  const zo = [0, ...kinks, H], zi = [floor, ...kinks.filter((z) => z > floor + 1), H];
+  const cuts = paintCuts ? stepCuts(d) : null;   // STEP only: the walls are cut at band heights and stripe edges so each face takes one colour
+  const addZ = (zs: number[], lo: number) => (cuts ? [...zs, ...cuts.z.filter((z) => z > lo + 0.05 && z < H - 0.05 && zs.every((k) => Math.abs(k - z) > 0.05))].sort((x, y) => x - y) : zs);
+  const zo = addZ([0, ...kinks, H], 0), zi = addZ([floor, ...kinks.filter((z) => z > floor + 1), H], floor);
   const fine = finestFeature(d), relief = Number.isFinite(fine);
   const rs = Math.min(1.5, Math.max(0.4, fine / 3));
   const opts: FitOpts = { tol, stepZ: relief ? rs : 5, stepA: relief ? rs : 8, cap: 160_000, iters: 5 };
   const R = d.maxDiameter / 2;
-  const t = tube({ name: d.name || 'piece', part: 'piece', outer: mk(po), inner: mk(pi), R, zo, zi, ap: angularSpec(d), opts });
+  const t = tube({ name: d.name || 'piece', part: 'piece', outer: mk(po), inner: mk(pi), R, zo, zi, ap: cuts ? splitSpec(angularSpec(d), cuts.a) : angularSpec(d), opts, at: !!cuts });
   const solids = [t.solid]; lastReport.items = [{ name: t.solid.name, dev: t.dev, devOuter: t.devOuter, devInner: t.devInner }];
   if (seat) {
     const inner = makeInner(d), bury = d.wall / 2;
@@ -232,8 +238,19 @@ export function facetSolid(name: string, part: string, soup: Float32Array): CadS
   return { name, part, faces };
 }
 
-/** The CAD solids of a design: what the STEP export writes. */
-export function cadSolids(d: Design, scope: ExportScope = 'all', tol = DEFAULT_TOL): CadSolid[] {
+/** Angular patches cut again at the angles `cuts` (pattern frame, [0, 2π)); strips (teeth) stay whole. Columns are renumbered in order round the wall. */
+function splitSpec(ap: ASpec, cuts: number[]): ASpec {
+  const out: ASpec['patches'] = [];
+  for (const p of ap.patches) {
+    const ends = [p.a0, ...(p.strip ? [] : cuts.filter((a) => a > p.a0 + 1e-3 && a < p.a1 - 1e-3).sort((x, y) => x - y)), p.a1];
+    for (let k = 0; k + 1 < ends.length; k++) out.push({ c0: out.length, c1: out.length + 1, strip: p.strip, a0: ends[k], a1: ends[k + 1] });
+  }
+  out[out.length - 1].c1 = 0;
+  return { ...ap, ncol: out.length, patches: out };
+}
+
+/** The CAD solids of a design: what the STEP export writes. paintCuts: also cut the walls along the design's paint bands and stripes (STEP colours). */
+export function cadSolids(d: Design, scope: ExportScope = 'all', tol = DEFAULT_TOL, paintCuts = false): CadSolid[] {
   if ((d.family === 'coaster' && d.coaster) || d.family === 'keychain' || isStandPart(d)) return exportSolids(d, scope).map((s) => facetSolid(s.name, s.part, s.soup));
-  return revolved(d, tol);
+  return revolved(d, tol, paintCuts);
 }

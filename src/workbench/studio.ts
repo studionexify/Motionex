@@ -1140,7 +1140,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       parts ? h('div', { class: 'mxs-row' }, h('label', {}, 'Include'), parts) : null,
       detail ? h('div', { class: 'mxs-row' }, h('label', {}, 'Detail'), detail) : null,
       detail ? h('p', { class: 'mxs-muted mxs-dlg-w' }, detailHint) : null,
-      painted && isCadFormat(S.fmt) ? h('p', { class: `mxs-hint mxs-dlg-w${stepPaint(d)!.skipped ? ' mxs-amber' : ''}` }, stepPaint(d)!.skipped ? `STEP keeps the colours of whole parts and faces (Part and Face regions). ${stepPaint(d)!.skipped} other region${stepPaint(d)!.skipped > 1 ? 's' : ''} (layers, stripes, brush, fill, relief) cut across faces: they stay in 3MF, FBX, GLB, DAE, OBJ and PLY.` : 'The colours are kept on the faces and parts of the STEP file.') : null,
+      painted && isCadFormat(S.fmt) ? h('p', { class: `mxs-hint mxs-dlg-w${stepPaint(d)!.skipped ? ' mxs-amber' : ''}` }, stepPaint(d)!.skipped ? `STEP keeps whole parts, faces, CAD faces, and (vase family) height bands and stripes. ${stepPaint(d)!.skipped} other region${stepPaint(d)!.skipped > 1 ? 's' : ''} (brush, fill, relief, or bands and stripes on coasters) cut across faces: they stay in 3MF, FBX, GLB, DAE, OBJ and PLY.` : 'The colours are kept on the faces and parts of the STEP file.') : null,
       painted && !COLOUR_FMTS.includes(S.fmt) && !isCadFormat(S.fmt) ? h('p', { class: 'mxs-amber mxs-dlg-w' }, 'This format has no colours. Use 3MF (printing), FBX, GLB or DAE (Blender, SketchUp), OBJ or PLY.') : null,
       h('div', { class: 'mxs-dlg-foot' }, cancel, exportB)));
   }

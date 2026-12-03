@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { defaultDesign } from '../../src/workbench/design';
 import { cadSolids } from '../../src/workbench/cadbuild';
-import { cadStepBytes } from '../../src/cad/builtCad';
+import { cadRevolvedStepBytes, cadStepBytes } from '../../src/cad/builtCad';
 import { writeStep } from '../../src/io/step';
 import { defaultPaint, newRegion, stepPaint } from '../../src/workbench/paint';
 import { kernel } from '../cad/kernel';
@@ -19,7 +19,7 @@ describe('STEP colours', () => {
   it('vase: a face region colours the outer wall faces, the rest keep the body colour', async () => {
     const d = defaultDesign('vase'), P = d.paint = defaultPaint(); P.palette = ['#ece6dc', '#c8452d', '#2f6f9f'];
     const outer = newRegion('face', d, 2); outer.face = 'outer'; const rim = newRegion('face', d, 3); rim.face = 'top'; const band = newRegion('band', d, 3); P.regions.push(outer, rim, band);
-    const sp = stepPaint(d)!; expect(sp.skipped).toBe(1);   // the band cuts across faces: mesh formats only
+    const sp = stepPaint(d)!; expect(sp.skipped).toBe(0);   // a band on a vase is kept in STEP (the walls are cut along it); uncut solids leave it out
     const r = await read(writeStep(cadSolids(d), 'p', sp)); expect(r.success).toBe(true);
     const colours = r.meshes.flatMap((m) => (m.brep_faces ?? []).map((f) => f.color)).concat(r.meshes.map((m) => m.color ?? null));
     expect(colours.some((c) => near(c, '#c8452d'))).toBe(true);   // outer wall
@@ -37,4 +37,28 @@ describe('STEP colours', () => {
     expect(named.some((m) => /case/i.test(m.name) && near(m.color, '#c8452d'))).toBe(true);
     expect(named.some((m) => /plate/i.test(m.name) && !near(m.color, '#c8452d'))).toBe(true);
   }, 180_000);
+  // bands and stripes: the walls of the STEP file are cut along them, each new face takes its colour
+  const faces = (b: Uint8Array) => (new TextDecoder().decode(b).match(/ADVANCED_FACE\(/g) ?? []).length;
+  const painted = async (add: (d: ReturnType<typeof defaultDesign>) => void) => {
+    const d = defaultDesign('vase'), P = d.paint = defaultPaint(); P.palette = ['#ece6dc', '#c8452d'];
+    add(d); const sp = stepPaint(d)!; expect(sp.skipped).toBe(0);
+    const K = await kernel(), plain = await cadRevolvedStepBytes(K, defaultDesign('vase'), 'p'), bytes = await cadRevolvedStepBytes(K, d, 'p');
+    expect(faces(bytes)).toBeGreaterThan(faces(plain));
+    const r = await read(bytes); expect(r.success).toBe(true);
+    const colours = r.meshes.flatMap((m) => (m.brep_faces ?? []).map((f) => f.color));
+    expect(colours.some((c) => near(c, '#c8452d'))).toBe(true);   // the band / stripes
+    expect(colours.some((c) => near(c, '#ece6dc'))).toBe(true);   // the rest of the wall keeps the body colour
+    return bytes;
+  };
+  it('vase: a band from 60 to 90 mm is its own ring of faces in the STEP', async () => {
+    await painted((d) => { const b = newRegion('band', d, 2); b.from = 60; b.to = 90; d.paint!.regions.push(b); });
+  }, 180_000);
+  it('vase: 6 stripes are their own faces in the STEP', async () => {
+    const bytes = await painted((d) => { const s = newRegion('stripes', d, 2); s.count = 6; d.paint!.regions.push(s); });
+    if (process.env.STEP_OUT) (await import('node:fs')).writeFileSync(process.env.STEP_OUT, bytes);
+  }, 180_000);
+  it('stripes that do not follow a twisted wall stay mesh-only', () => {
+    const d = defaultDesign('vase'); d.twist = 40; const P = d.paint = defaultPaint(); const s = newRegion('stripes', d, 2); s.follow = false; P.regions.push(s);
+    expect(stepPaint(d)!.skipped).toBe(1);
+  });
 });

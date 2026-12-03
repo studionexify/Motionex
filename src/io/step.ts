@@ -17,8 +17,10 @@ export interface CadFace {
   outer: CadUse[]; holes: CadUse[][];
   /** Which side of the piece the face is on (revolved pieces): lets paint regions of kind 'face' colour whole B-rep faces. */
   tag?: 'outer' | 'inner' | 'top' | 'bottom';
+  /** A point inside the face (revolved walls cut for paint): height z and pattern angle a; a is NaN on the flat rim, base and floor. */
+  at?: [number, number];
 }
-/** Colours for the STEP file: palette[slot - 1] as '#rrggbb', and the slot of every face. Only whole faces and parts can carry a colour. */
+/** Colours for the STEP file: palette[slot - 1] as '#rrggbb', and the slot of every face. Only whole faces and parts can carry a colour (walls cut along bands and stripes first). */
 export interface StepPaint { palette: string[]; slotOf: (solid: CadSolid, face: CadFace) => number }
 export interface CadSolid { name: string; part: string; faces: CadFace[] }
 
