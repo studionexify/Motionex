@@ -462,7 +462,7 @@ export class StudioView {
   pickSurface(clientX: number, clientY: number): { p: [number, number, number]; n: [number, number, number]; part: string; ox: number; oy: number; tri: number } | null {
     const mesh = this.mesh, m = this.built;
     if (!mesh || !m || !this.showModel) return null;
-    if (this.bvhFor !== mesh.geometry) { (mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(mesh.geometry); mesh.raycast = acceleratedRaycast; this.bvhFor = mesh.geometry; }
+    if (this.bvhFor !== mesh.geometry) { (mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(mesh.geometry, { indirect: true }); mesh.raycast = acceleratedRaycast; this.bvhFor = mesh.geometry; }
     const rect = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, this.camera);
@@ -479,7 +479,7 @@ export class StudioView {
   /** Id of the B-rep face a triangle of the exact (CAD) model belongs to, or null while only the quick preview is showing. */
   faceIdOf(tri: number): number | null { return this.built?.faceIds?.[tri] ?? null; }
   /** Show a brush dab straight away: the triangles within r mm of the point that face the same way take the colour. */
-  dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number }, r: number, colour: string, sphere = false, dir?: 'col' | 'ring') {
+  dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number; tri?: number }, r: number, colour: string, sphere = false, dir?: 'col' | 'ring') {
     const m = this.built, mesh = this.mesh; if (!m || !mesh) return;
     const P = m.position, C = 2, key = (x: number, y: number, z: number) => ((Math.floor(x / C) + 512) * 1024 + (Math.floor(y / C) + 512)) * 1024 + (Math.floor(z / C) + 512);
     if (this.triGridFor !== m || !this.triGrid) {
@@ -509,10 +509,11 @@ export class StudioView {
         if (cx * cx + cy * cy + cz * cz > rr) continue;
         const ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
         const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
-        if (!sphere && (nx * hit.n[0] + ny * hit.n[1] + nz * hit.n[2]) / l < 0.3) continue;
+        if ((nx * hit.n[0] + ny * hit.n[1] + nz * hit.n[2]) / l < (sphere ? -0.2 : 0.3)) continue;   // same rule as the stored stroke (paint.ts)
         for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col.r; c[o + 1] = col.g; c[o + 2] = col.b; }
       }
     }
+    if (hit.tri !== undefined) for (let v = 0; v < 3; v++) { const o = (hit.tri * 3 + v) * 3; c[o] = col.r; c[o + 1] = col.g; c[o + 2] = col.b; }   // the triangle under the pointer always takes the colour, however small the dab
     attr.needsUpdate = true; this.draw();
   }
 

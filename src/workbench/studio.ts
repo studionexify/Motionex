@@ -22,7 +22,7 @@ import { exportName } from './naming';
 import { FORMATS, isCadFormat, type ModelFormat } from '../io/modelexport';
 import type { ExportDetail } from '../cad/coasterMesh';
 import type { ExportScope } from './meshbuild';
-import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, stepPaint, type BrushStroke, type PaintFace, type PaintKind, type PaintRegion } from './paint';
+import { defaultPaint, MAX_COLOURS, newRegion, DEFAULT_PALETTE, slotsUsed, paintActive, stepPaint, sideOfHit, type BrushStroke, type PaintFace, type PaintKind, type PaintRegion } from './paint';
 
 // ───────── host (printer connections; only the desktop app provides one)
 export interface PrinterLink { id: string; name: string; state: string; progress?: number; detail?: string; bed?: [number, number, number]; machine?: string; kind?: string; address?: string }
@@ -1003,7 +1003,9 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         const lo = r.kind === 'band' ? 0 : 0;
         body.push(row(r.kind === 'band' ? 'From height' : 'Only from', num(() => r.from ?? lo, (v) => (r.from = v), 0, unit, 0.5, 'mm', ch)), row(r.kind === 'band' ? 'To height' : 'Only to', num(() => r.to ?? unit, (v) => (r.to = v), 0, unit, 0.5, 'mm', ch)));
       }
+      if ((r.kind === 'band' || r.kind === 'stripes') && d.family !== 'coaster' && !isStandPart(d)) body.push(row('Which side', select<'both' | 'outer' | 'inner'>([['both', 'Outside and inside'], ['outer', 'Outside only'], ['inner', 'Inside only']], () => r.only ?? 'both', (v) => { if (v === 'both') delete r.only; else r.only = v; }, ch)));
       if (r.kind === 'stripes') body.push(row('Stripes', num(() => r.count ?? 12, (v) => (r.count = Math.round(v)), 1, 96, 1, '', ch)), row('Stripe width', num(() => (r.duty ?? 0.5) * 100, (v) => (r.duty = v / 100), 5, 95, 1, '%', ch)), row('Turn', num(() => r.phase ?? 0, (v) => (r.phase = v), 0, 360, 1, '°', ch)), d.family !== 'coaster' && d.twist ? row('Follow twist', toggle(() => !!r.follow, (v) => (r.follow = v), ch)) : null);
+      if ((r.kind === 'band' || r.kind === 'stripes' || r.kind === 'face') && parts.length) body.push(row('Only on', select<string>([['', 'Whole piece'], ...parts], () => r.part ?? '', (v) => { if (v) r.part = v; else delete r.part; }, ch)));
       if (r.kind === 'face') body.push(row('Face', select(FACES, () => r.face ?? 'outer', (v) => (r.face = v), ch)));
       if (r.kind === 'relief') body.push(row('Which part of the relief', select<'raised' | 'recessed'>([['raised', 'Raised'], ['recessed', 'Carved in']], () => r.relief ?? 'raised', (v) => (r.relief = v), ch)));
       if (r.kind === 'cadface') body.push(h('p', { class: 'mxs-hint mxs-keep' }, `${r.faces?.length ?? 0} face${r.faces?.length === 1 ? '' : 's'} of the exact model. Click a face with the CAD face tool; click it again to take its colour away.`));
@@ -1208,7 +1210,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         if (brushSlot > P.palette.length) brushSlot = Math.min(2, P.palette.length);
         toolBar.append(h('span', { class: 'mxs-tsep' }));
         P.palette.forEach((c, i) => { const b = h('button', { class: `mxs-slot${brushSlot === i + 1 ? ' on' : ''}`, style: `background:${c}`, title: i === 0 ? 'Colour 1: the body colour (paints over to erase)' : `Colour ${i + 1}`, 'aria-label': `Brush colour ${i + 1}` }); b.onclick = () => { brushSlot = i + 1; renderTools(); }; toolBar.append(b); });
-        const TOOLS: [PaintTool, string, string][] = [['circle', 'Circle', 'A round dab that follows the surface'], ['sphere', 'Sphere', 'A 3D ball: also paints surfaces behind the one you click'], ['point', 'Fine point', 'A very small dab for exact detail'], ['height', 'Height range', 'Click to colour a band of the piece'], ['fill', 'Fill', 'Colour a connected area'], ['face', 'CAD face', 'Click a face of the exact model: the whole face takes the colour, and it stays the same face in every export']];
+        const TOOLS: [PaintTool, string, string][] = [['circle', 'Circle', 'A round dab that follows the surface'], ['sphere', 'Sphere', 'A 3D ball: reaches round edges and corners, never through to the other side of a wall'], ['point', 'Fine point', 'A very small dab for exact detail'], ['height', 'Height range', 'Click to colour a band of the piece'], ['fill', 'Fill', 'Colour a connected area'], ['face', 'CAD face', 'Click a face of the exact model: the whole face takes the colour, and it stays the same face in every export']];
         toolBar.append(h('span', { class: 'mxs-tsep' }));
         for (const [id, label, tip] of TOOLS) { const bt = h('button', { class: `mxs-btn mxs-sm${paintTool === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintTool === id) }, label); bt.onclick = () => { paintTool = id; if (id === 'face' && !view.actualOn()) view.showActual(); renderTools(); }; toolBar.append(bt); }
         const slider = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, unit: string, shortLabel = '') => {
@@ -1217,7 +1219,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         };
         if (paintTool === 'circle' || paintTool === 'sphere') {
           slider('Pen size (mm)', 1, 40, 0.5, () => S.brushR, (v) => (S.brushR = v), ' mm', 'Size');
-          for (const [id, label, tip] of [['free', 'Free', 'Round dabs'], ['col', 'Vertical', 'Each dab becomes a stripe the full height of the piece'], ['ring', 'Horizontal', 'Each dab becomes a band all the way round']] as const) { const bt = h('button', { class: `mxs-btn mxs-sm${paintDir === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintDir === id) }, label); bt.onclick = () => { paintDir = id; renderTools(); }; toolBar.append(bt); }
+          for (const [id, label, tip] of (S.design.family === 'coaster' ? [] : [['free', 'Free', 'Round dabs'], ['col', 'Vertical', 'Each dab becomes a stripe the full height of the piece'], ['ring', 'Horizontal', 'Each dab becomes a band all the way round']]) as readonly (readonly ['free' | 'col' | 'ring', string, string])[]) { const bt = h('button', { class: `mxs-btn mxs-sm${paintDir === id ? ' mxs-accent' : ''}`, title: tip, 'aria-pressed': String(paintDir === id) }, label); bt.onclick = () => { paintDir = id; renderTools(); }; toolBar.append(bt); }
         }
         if (paintTool === 'height') slider('Height range (mm)', 0.5, Math.max(2, Math.round(S.design.height)), 0.5, () => heightRange, (v) => (heightRange = v), ' mm', 'Range');
         if (paintTool === 'fill') {
@@ -1324,7 +1326,10 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (paintTool === 'height') {   // height range: one click colours a band of the piece around the clicked height
       const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
       const H = S.design.family === 'coaster' ? Infinity : S.design.height, z = hit.p[2], band = newRegion('band', S.design, brushSlot);   // a coaster's case is taller than its plates, so the band is not cut off at the plate thickness
-      band.from = Math.max(0, Math.round((z - heightRange / 2) * 10) / 10); band.to = Math.min(H, Math.round((z + heightRange / 2) * 10) / 10); P.regions.push(band);
+      band.from = Math.max(0, Math.round((z - heightRange / 2) * 10) / 10); band.to = Math.min(H, Math.round((z + heightRange / 2) * 10) / 10);
+      const only = sideOfHit(S.design, hit.p, hit.n); if (only) band.only = only;   // a click on the outside colours the outside only; the inside keeps its colour
+      if (S.design.family === 'coaster') band.part = hit.part.startsWith('plate-') ? 'plates' : hit.part.startsWith('case') ? 'case' : undefined;   // on a set: the plates or the case, not both
+      P.regions.push(band);
       colourFmt(); changed(true); renderPanel(); return;
     }
     let region = P.regions[P.regions.length - 1];

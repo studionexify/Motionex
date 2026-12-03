@@ -298,6 +298,12 @@ export function surfaceParts(d: Design, face: 'outer' | 'inner') {
   };
 }
 
+/** The plain wall radius at a height (profile and narrowing only; no section, twist or relief): for telling the outside of a wall from the inside. */
+export function profileRadiusAt(d: Design) {
+  const pts = sortedProfile(d), Rmax = d.maxDiameter / 2;
+  return (z: number) => { const t = clamp(z / d.height, 0, 1); return profileR(d, t, pts) * Rmax * (1 - d.narrowTop * t); };
+}
+
 /** Radius (mm) of the inner wall face: the outer shape minus the wall, with the relief inside if asked. */
 export interface WallPoint { t: number; w: number }
 export const MIN_WALL = 0.4;

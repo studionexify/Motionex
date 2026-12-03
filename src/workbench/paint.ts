@@ -2,7 +2,7 @@
 // a list of regions (layer bands, stripes, faces, raised / carved relief, whole parts). Later regions win,
 // slot 1 is the body colour. Regions live on the design (so undo, the library and saved pieces keep them);
 // every triangle gets its slot from its own position and direction, whatever quality the mesh was built at.
-import { surfaceParts, twistAt, type Design } from './design';
+import { floorOf, profileRadiusAt, surfaceParts, twistAt, type Design } from './design';
 import { weldIds } from '../io/modelexport';
 import type { StepPaint } from '../io/step';
 
@@ -20,9 +20,11 @@ export interface PaintRegion {
   /** stripes: how many round the piece, share of each that is coloured (0..1), start angle (deg), follow the twist. */
   count?: number; duty?: number; phase?: number; follow?: boolean;
   face?: PaintFace;
+  /** band / stripes on a vase, bowl, pendant or shade: colour only the outside or only the inside of the wall (unset: both) */
+  only?: 'outer' | 'inner';
   relief?: 'raised' | 'recessed';
   /** part: 'plates' | 'case' | 'plate-N' | 'stand' | 'piece' */
-  part?: string;
+  part?: string;   // also: band / stripes / face limited to one part
   /** brush: the strokes */
   strokes?: BrushStroke[];
   /** cadface: ids of whole B-rep faces of the CAD model (vase family), the same in the view and in every export */
@@ -56,6 +58,26 @@ export const paintActive = (d: Design) => activeRegions(d).length > 0;
 /** Highest palette slot any region uses (1 when nothing is painted). */
 export function slotsUsed(d: Design): number { return activeRegions(d).reduce((m, r) => Math.max(m, r.slot), 1); }
 
+/** Which surface of a revolved piece a triangle is on: 0 outside, 1 inside (wall and floor), 2 rim, 3 underside. The wall's own slope decides, not the triangle's tilt,
+ *  so the curved base of a bowl and the dome of a pendant count as the outside / inside, not as 'top' or 'bottom'. */
+export function wallSider(d: Design) {
+  const R = profileRadiusAt(d), H = d.height, floor = d.openBottom ? -1 : floorOf(d), plain = surfaceParts(d, 'outer');
+  return (cz: number, nr: number, nz: number, r: number, th: number): 0 | 1 | 2 | 3 => {
+    if (nz > 0.6 && cz > H - 0.4) return 2;
+    if (nz < -0.6 && cz < 0.4) return 3;
+    if (nz > 0.95 && Math.abs(cz - floor) < 0.3) return 1;
+    const h = 0.5, slope = (R(Math.min(H, cz + h)) - R(Math.max(0, cz - h))) / (Math.min(H, cz + h) - Math.max(0, cz - h) || 1);
+    const g = nr - nz * slope;
+    if (Math.abs(g) > 0.35) return g > 0 ? 0 : 1;
+    return r >= plain.radius(cz, th, 0) - d.wall / 2 ? 0 : 1;   // a flank of a deep star or flute faces sideways: the half of the wall it sits in decides
+  };
+}
+/** Which side of the wall a click landed on, for a vase, bowl, pendant or shade; undefined on a coaster, a stand or the rim and base. */
+export function sideOfHit(d: Design, p: ArrayLike<number>, n: ArrayLike<number>): 'outer' | 'inner' | undefined {
+  if (d.family === 'coaster' || d.part === 'stand') return undefined;
+  const r = Math.hypot(p[0], p[1]) || 1, sf = wallSider(d)(p[2], (n[0] * p[0] + n[1] * p[1]) / r, n[2], r, Math.atan2(p[1], p[0]));
+  return sf === 0 ? 'outer' : sf === 1 ? 'inner' : undefined;
+}
 export const partMatches = (want: string | undefined, part: string) =>
   want === 'plates' ? part.startsWith('plate-') : want === 'case' ? part.startsWith('case') : want ? want === part : true;
 
@@ -67,6 +89,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
   const coaster = d.family === 'coaster' && !!d.coaster, T = d.coaster?.thickness ?? 0;
   const revolved = !coaster && ranges[0].part !== 'stand';
   const needRel = revolved && regs.some((r) => r.kind === 'relief');
+  const sider = revolved && regs.some((r) => r.kind === 'face' || r.kind === 'relief' || r.only) ? wallSider(d) : null;
   const outerP = needRel ? surfaceParts(d, 'outer') : null, innerP = needRel ? surfaceParts(d, 'inner') : null;
   const thr = 0.25 * Math.abs(d.relief.depth), TAU = Math.PI * 2;
   const masks = new Map<string, Uint8Array>();
@@ -81,22 +104,22 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
     let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     const rl = Math.hypot(cx, cy) || 1, nr = (nx * cx + ny * cy) / rl;
     const top = nz > 0.6, bottom = nz < -0.6, side = !top && !bottom;
-    const th = Math.atan2(cy, cx);
+    const th = Math.atan2(cy, cx), sf = sider ? sider(cz, nr, nz, rl, th) : -1;
     let slot = 1;
     for (const r of regs) {
       let hit = false;
       switch (r.kind) {
-        case 'band': hit = cz >= (r.from ?? -1e9) && cz <= (r.to ?? 1e9); break;
+        case 'band': hit = cz >= (r.from ?? -1e9) && cz <= (r.to ?? 1e9) && (!r.only || sf === (r.only === 'outer' ? 0 : 1)); break;
         case 'stripes': {
           if (cz < (r.from ?? -1e9) || cz > (r.to ?? 1e9)) break;
           const a = r.follow && revolved ? th - twistAt(d, cz) : th, u = (a / TAU) * Math.max(1, r.count ?? 1) + (r.phase ?? 0) / 360, f = u - Math.floor(u);
-          hit = f < (r.duty ?? 0.5); break;
+          hit = f < (r.duty ?? 0.5) && (!r.only || sf === (r.only === 'outer' ? 0 : 1)); break;
         }
-        case 'face': hit = r.face === 'top' ? top : r.face === 'bottom' ? bottom : r.face === 'outer' ? side && nr > 0.15 : side && nr < -0.15; break;
+        case 'face': hit = sider ? sf === (r.face === 'top' ? 2 : r.face === 'bottom' ? 3 : r.face === 'outer' ? 0 : 1) : r.face === 'top' ? top : r.face === 'bottom' ? bottom : r.face === 'outer' ? side && nr > 0.15 : side && nr < -0.15; break;
         case 'relief':
           if (coaster) hit = R.part.startsWith('plate-') && top && (r.relief === 'raised' ? cz > T + 0.05 : cz < T - 0.05);
-          else if (revolved && side && Math.abs(nr) > 0.15) {
-            const rel = (nr > 0 ? outerP! : innerP!).rel(cz, th);
+          else if (revolved && sf <= 1) {
+            const rel = (sf === 0 ? outerP! : innerP!).rel(cz, th);
             hit = r.relief === 'raised' ? rel > thr : rel < -thr;
           }
           break;
@@ -104,6 +127,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
         case 'brush': case 'fill': hit = masks.get(r.id)?.[t] === 1; break;
         case 'cadface': hit = !!faceIds && !!r.faces?.includes(faceIds[t]); break;
       }
+      if (hit && r.part && r.kind !== 'part' && !partMatches(r.part, R.part)) hit = false;   // band / stripes / face limited to one part (a coaster's plates or its case)
       if (hit) slot = r.slot;
     }
     out[t] = slot;
@@ -114,7 +138,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
 
 /** Distance along the wall's circumference between two points seen from the axis: a stripe at one azimuth follows the vase up its profile. */
 export const arcDist = (ax: number, ay: number, bx: number, by: number) => { let d = Math.atan2(ay, ax) - Math.atan2(by, bx); d = Math.abs(d - Math.round(d / (2 * Math.PI)) * 2 * Math.PI); return d * Math.hypot(ax, ay); };
-const CELL = 2, cellKey = (x: number, y: number, z: number) => ((Math.floor(x / CELL) + 512) * 1024 + (Math.floor(y / CELL) + 512)) * 1024 + (Math.floor(z / CELL) + 512);
+const CELL = 2, NEAREST = 4, cellKey = (x: number, y: number, z: number) => ((Math.floor(x / CELL) + 512) * 1024 + (Math.floor(y / CELL) + 512)) * 1024 + (Math.floor(z / CELL) + 512);
 /** Triangles under each brush region: centroid within the dab radius and facing the same way as the surface under the brush. */
 function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>) {
   const n = soup.length / 9, grid = new Map<number, number[]>(), c = new Float32Array(n * 6), part = new Uint16Array(n);
@@ -153,17 +177,20 @@ function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintReg
         continue;
       }
       for (let k = 0; k + 5 < st.p.length; k += 6) {
-        const px = st.p[k], py = st.p[k + 1], pz = st.p[k + 2], bx = Math.floor(px / CELL), by = Math.floor(py / CELL), bz = Math.floor(pz / CELL);
-        for (let ix = bx - reach; ix <= bx + reach; ix++) for (let iy = by - reach; iy <= by + reach; iy++) for (let iz = bz - reach; iz <= bz + reach; iz++) {
+        const px = st.p[k], py = st.p[k + 1], pz = st.p[k + 2], bx = Math.floor(px / CELL), by = Math.floor(py / CELL), bz = Math.floor(pz / CELL), look = Math.max(reach, 2);
+        let near = -1, nearD = NEAREST * NEAREST;   // a dab smaller than the triangles under it still colours the triangle it landed on
+        for (let ix = bx - look; ix <= bx + look; ix++) for (let iy = by - look; iy <= by + look; iy++) for (let iz = bz - look; iz <= bz + look; iz++) {
           const list = grid.get((((ix + 512) * 1024 + (iy + 512)) * 1024 + (iz + 512)) * 8 + (pi & 7)); if (!list) continue;
           for (const t of list) {
-            if (part[t] !== pi || m[t]) continue;
-            const dx = c[t * 6] - px, dy = c[t * 6 + 1] - py, dz = c[t * 6 + 2] - pz;
-            if (dx * dx + dy * dy + dz * dz > rr) continue;
-            if (!st.s && c[t * 6 + 3] * st.p[k + 3] + c[t * 6 + 4] * st.p[k + 4] + c[t * 6 + 5] * st.p[k + 5] < 0.3) continue;
-            m[t] = 1;
+            if (part[t] !== pi) continue;
+            const dx = c[t * 6] - px, dy = c[t * 6 + 1] - py, dz = c[t * 6 + 2] - pz, d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > rr && d2 >= nearD) continue;
+            if (c[t * 6 + 3] * st.p[k + 3] + c[t * 6 + 4] * st.p[k + 4] + c[t * 6 + 5] * st.p[k + 5] < (st.s ? -0.2 : 0.3)) continue;   // the sphere wraps round an edge but never reaches the far side of a wall
+            if (d2 <= rr) m[t] = 1;
+            if (d2 < nearD) { nearD = d2; near = t; }
           }
         }
+        if (near >= 0) m[near] = 1;
       }
     }
     masks.set(r.id, m);
@@ -197,6 +224,12 @@ function meshGraph(soup: ArrayLike<number>, ranges: PartRange[]) {
 function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs: PaintRegion[], masks: Map<string, Uint8Array>, faceIds?: ArrayLike<number>) {
   const { n, nrm, cen, part, nb } = meshGraph(soup, ranges);
   const rIndex = new Map(ranges.map((r, i) => [r.part, i]));
+  // a fill on a vase, bowl, pendant or shade stays on its side of the wall: 0 outside (and underside), 1 inside, 2 rim (joins either)
+  let wallSide: Uint8Array | null = null;
+  if (d.family !== 'coaster' && ranges[0].part !== 'stand') {
+    const sider = wallSider(d); wallSide = new Uint8Array(n);
+    for (let t = 0; t < n; t++) { const x = cen[t * 3], y = cen[t * 3 + 1], rl = Math.hypot(x, y) || 1, sf = sider(cen[t * 3 + 2], (nrm[t * 3] * x + nrm[t * 3 + 1] * y) / rl, nrm[t * 3 + 2], rl, Math.atan2(y, x)); wallSide[t] = sf === 1 ? 1 : sf === 2 ? 2 : 0; }
+  }
   regs.forEach((r, idx) => {
     if (r.kind !== 'fill' || !r.strokes?.length) return;
     const m = new Uint8Array(n), queue = new Int32Array(n);
@@ -217,13 +250,33 @@ function fillMasks(d: Design, soup: ArrayLike<number>, ranges: PartRange[], regs
         const t = queue[head++];
         for (let e = 0; e < 3; e++) {
           const o = nb[t * 3 + e]; if (o < 0 || m[o]) continue;
+          if (wallSide && wallSide[seed] < 2 && wallSide[o] < 2 && wallSide[o] !== wallSide[seed]) continue;
           if (st.same ? before![o] !== before![seed] : nrm[t * 3] * nrm[o * 3] + nrm[t * 3 + 1] * nrm[o * 3 + 1] + nrm[t * 3 + 2] * nrm[o * 3 + 2] < cosA) continue;
           m[o] = 1; queue[tail++] = o;
         }
       }
     }
+    if (r.strokes.some((x) => !x.same)) closeHoles(m, nb, soup, part);
     masks.set(r.id, m);
   });
+}
+
+/** A bucket fill takes the small unfilled islands left inside it (a patch of a dense relief boxed in by steep edges), as Bambu Studio's smart fill does:
+ *  unfilled triangles joined edge to edge, smaller than HOLE (25) mm² and touching only filled ones. */
+const HOLE = 25;
+function closeHoles(m: Uint8Array, nb: Int32Array, soup: ArrayLike<number>, part: Uint16Array) {
+  const n = m.length, seen = new Uint8Array(n), stack: number[] = [], comp: number[] = [];
+  const area = (t: number) => { const k = t * 9, ux = soup[k + 3] - soup[k], uy = soup[k + 4] - soup[k + 1], uz = soup[k + 5] - soup[k + 2], wx = soup[k + 6] - soup[k], wy = soup[k + 7] - soup[k + 1], wz = soup[k + 8] - soup[k + 2]; return 0.5 * Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx); };
+  for (let t0 = 0; t0 < n; t0++) {
+    if (m[t0] || seen[t0] || !(m[nb[t0 * 3]] || m[nb[t0 * 3 + 1]] || m[nb[t0 * 3 + 2]])) continue;   // m[-1] is undefined: falsy
+    comp.length = 0; stack.length = 0; stack.push(t0); seen[t0] = 1; let a = 0, open = false;
+    while (stack.length) {
+      const t = stack.pop()!; comp.push(t); a += area(t);
+      if (a > HOLE) { open = true; }   // too big to be a hole: keep walking so the whole outside is marked seen, once
+      for (let e = 0; e < 3; e++) { const o = nb[t * 3 + e]; if (o >= 0 && !m[o] && !seen[o] && part[o] === part[t0]) { seen[o] = 1; stack.push(o); } }
+    }
+    if (!open) for (const t of comp) m[t] = 1;
+  }
 }
 
 /** Gap fill: a patch of one colour (triangles joined edge to edge) smaller than `minArea` mm² takes the colour that surrounds it most. */
@@ -250,6 +303,6 @@ export function stepPaint(d: Design): (StepPaint & { skipped: number }) | undefi
   const regs = activeRegions(d);
   return {
     palette: P.palette, skipped: regs.filter((r) => r.kind !== 'part' && r.kind !== 'face').length,
-    slotOf: (solid, face) => { let slot = 1; for (const r of regs) { if (r.kind === 'part' && partMatches(r.part, solid.part)) slot = r.slot; else if (r.kind === 'face' && face.tag === r.face) slot = r.slot; } return slot; },
+    slotOf: (solid, face) => { let slot = 1; for (const r of regs) { if (r.kind === 'part' && partMatches(r.part, solid.part)) slot = r.slot; else if (r.kind === 'face' && face.tag === r.face && (!r.part || partMatches(r.part, solid.part))) slot = r.slot; } return slot; },
   };
 }

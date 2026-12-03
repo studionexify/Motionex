@@ -129,7 +129,7 @@ export function tube(t: TubeIn): { solid: CadSolid; dev: number; devOuter: numbe
     faces.push({ tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [arcs(ti.H[0], idx, true)] });
   } else {
     faces.push({ tag: 'bottom', surf: plane(zBot, -1), sense: true, outer: arcs(to.H[0], rev, false), holes: [] });
-    faces.push({ tag: 'top', surf: plane(zFloor, 1), sense: true, outer: arcs(ti.H[0], idx, true), holes: [] });
+    faces.push({ tag: 'inner', surf: plane(zFloor, 1), sense: true, outer: arcs(ti.H[0], idx, true), holes: [] });
   }
   return { solid: { name: t.name, part: t.part, faces }, dev: Math.max(wo.dev, wi.dev), devOuter: wo.dev, devInner: wi.dev };
 }
