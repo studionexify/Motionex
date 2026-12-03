@@ -234,6 +234,6 @@ export function facetSolid(name: string, part: string, soup: Float32Array): CadS
 
 /** The CAD solids of a design: what the STEP export writes. */
 export function cadSolids(d: Design, scope: ExportScope = 'all', tol = DEFAULT_TOL): CadSolid[] {
-  if ((d.family === 'coaster' && d.coaster) || isStandPart(d)) return exportSolids(d, scope).map((s) => facetSolid(s.name, s.part, s.soup));
+  if ((d.family === 'coaster' && d.coaster) || d.family === 'keychain' || isStandPart(d)) return exportSolids(d, scope).map((s) => facetSolid(s.name, s.part, s.soup));
   return revolved(d, tol);
 }

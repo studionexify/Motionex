@@ -6,6 +6,7 @@ import { surfaceGrid, triangulate } from './surfacegrid';
 import { faceMesh } from './tessellate';
 import { caseMesh, plateMesh } from './coaster';
 import { plateHeightMesh } from './coasterPreview';
+import { keychainMesh } from './keychain';
 import { floorOf, makeInner, surfaceParts, type Design } from './design';
 import { isStandPart, seatOf } from './fitting';
 import { buildStand, standSoup } from './stand';
@@ -106,6 +107,13 @@ function buildCoaster(d: Design, q: MeshQuality): BuiltMesh {
   return { position, normal, src: new Uint32Array(idx.length), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: idx.length / 3, ranges };
 }
 
+/** Keychain: one solid; the step scales with its width so the artwork survives the quick preview. */
+function keychainPart(d: Design, q: MeshQuality) { const m = keychainMesh(d, d.keychain!.width / (q === 'quick' ? 60 : q === 'view' ? 150 : 350)); return { pos: Float32Array.from(m.pos), idx: Uint32Array.from(m.idx) }; }
+function buildKeychain(d: Design, q: MeshQuality): BuiltMesh {
+  const { pos, idx } = keychainPart(d, q), { position, normal } = creasedNormals(pos, idx, Math.cos((30 * Math.PI) / 180));
+  return { position, normal, src: new Uint32Array(idx.length), outer: { rows: 1, cols: 1, pos: new Float32Array(6) }, inner: { rows: 1, cols: 1 }, triangles: idx.length / 3, ranges: [{ part: 'keychain', from: 0, to: idx.length / 3, ox: 0, oy: 0 }] };
+}
+
 /** The stand of a table shade as a mesh (print orientation: deck down). */
 function standMesh(d: Design): BuiltMesh | null {
   const m = buildStand(d); if (!m) return null;
@@ -117,6 +125,7 @@ function standMesh(d: Design): BuiltMesh | null {
 
 export function buildMesh(d: Design, q: MeshQuality): BuiltMesh {
   if (d.family === 'coaster' && d.coaster) return buildCoaster(d, q);
+  if (d.family === 'keychain' && d.keychain) return buildKeychain(d, q);
   if (isStandPart(d)) { const sm = standMesh(d); if (sm) return sm; }
   // both faces share the angular division (the rim joins them point for point)
   const o = gridSize(d, q, 'outer'), i2 = gridSize(d, q, 'inner'), cols = Math.max(o.cols, i2.cols);
@@ -250,6 +259,11 @@ export function exportSolids(d: Design, scope: ExportScope = 'all', q: MeshQuali
       const pt = paint(soup, { part: p.name, from: 0, to: 0, ox: p.dx, oy: p.dy });
       return { name: p.name, part: p.name, soup: pt.soup, slots: pt.slots };
     });
+  }
+  if (d.family === 'keychain' && d.keychain) {
+    const { pos, idx } = keychainPart(d, q), soup = new Float32Array(idx.length * 3);
+    for (let k = 0; k < idx.length; k++) soup.set(pos.subarray(idx[k] * 3, idx[k] * 3 + 3), k * 3);
+    return [{ name: d.name && d.name !== 'Untitled piece' ? d.name : 'keychain', part: 'keychain', soup, slots: paint(soup, { part: 'keychain', from: 0, to: 0, ox: 0, oy: 0 }) }];
   }
   const stand = isStandPart(d), soup = buildMesh(d, q).position, part = stand ? 'stand' : 'piece';
   const pt = paint(soup, { part, from: 0, to: 0, ox: 0, oy: 0 });

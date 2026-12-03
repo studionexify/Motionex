@@ -16,13 +16,16 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
   curId = id;
   try {
     // Modeller exports must come from the B-rep: with no kernel, or a design the kernel cannot build, say so instead of writing a plain mesh.
-    if (kind === 'file' && e.data.strict) {
+    // keychains are mesh-only (the planar cut mesher): no B-rep, so no strict CAD check and no exact view
+    const flat = design?.family === 'keychain';
+    if (kind === 'file' && e.data.strict && !flat) {
       if (!K) throw new Error('The CAD kernel is not ready, so nothing was exported. Wait for it to start and export again.');
       const why = isRevolved(design) ? relieflistAllowed(design) : cadUnsupported(K, design);
       if (why) throw new Error(`Not exported, because it cannot be built as exact CAD: ${why}`);
     }
     if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
     if (kind === 'cad') {
+      if (flat) { (self as any).postMessage({ id, ok: false, kind: 'cad', unsupported: true, error: 'Keychains have no exact CAD model yet: the preview is the exported mesh.', q: 'cad', key }); return; }
       if (!K) throw new Error('CAD kernel not loaded');
       const t0 = performance.now();
       if (isRevolved(design)) {

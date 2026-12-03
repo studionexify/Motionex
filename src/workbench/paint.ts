@@ -45,7 +45,7 @@ export function ringHit(px: number, py: number, pz: number, pnx: number, pny: nu
 export const defaultPaint = (): PaintSet => ({ palette: DEFAULT_PALETTE.slice(0, 4), regions: [] });
 let uid = 0;
 export const newRegion = (kind: PaintKind, d: Design, slot = 2): PaintRegion => {
-  const id = `r${Date.now().toString(36)}${uid++}`, H = d.family === 'coaster' && d.coaster ? d.coaster.thickness : d.height;
+  const id = `r${Date.now().toString(36)}${uid++}`, H = d.family === 'coaster' && d.coaster ? d.coaster.thickness : d.keychain ? d.keychain.base + d.keychain.relief : d.height;
   switch (kind) {
     case 'band': return { id, kind, slot, on: true, from: Math.round(H * 0.4), to: Math.round(H * 0.6) };
     case 'stripes': return { id, kind, slot, on: true, count: 12, duty: 0.5, phase: 0, follow: true };
@@ -54,7 +54,7 @@ export const newRegion = (kind: PaintKind, d: Design, slot = 2): PaintRegion => 
     case 'cadface': return { id, kind, slot, on: true, faces: [] };
     case 'brush': return { id, kind, slot, on: true, strokes: [] };
     case 'fill': return { id, kind, slot, on: true, strokes: [] };
-    default: return { id, kind: 'part', slot, on: true, part: d.family === 'coaster' ? 'plates' : d.family === 'shade' ? 'piece' : 'piece' };
+    default: return { id, kind: 'part', slot, on: true, part: d.family === 'coaster' ? 'plates' : d.family === 'keychain' ? 'keychain' : 'piece' };
   }
 };
 
@@ -80,7 +80,7 @@ export function wallSider(d: Design) {
 }
 /** Which side of the wall a click landed on, for a vase, bowl, pendant or shade; undefined on a coaster, a stand or the rim and base. */
 export function sideOfHit(d: Design, p: ArrayLike<number>, n: ArrayLike<number>): 'outer' | 'inner' | undefined {
-  if (d.family === 'coaster' || d.part === 'stand') return undefined;
+  if (d.family === 'coaster' || d.family === 'keychain' || d.part === 'stand') return undefined;
   const r = Math.hypot(p[0], p[1]) || 1, sf = wallSider(d)(p[2], (n[0] * p[0] + n[1] * p[1]) / r, n[2], r, Math.atan2(p[1], p[0]));
   return sf === 0 ? 'outer' : sf === 1 ? 'inner' : undefined;
 }
@@ -92,7 +92,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
   const n = soup.length / 9, out = new Uint8Array(n).fill(1);
   const regs = activeRegions(d);
   if (!regs.length || !ranges.length) return out;
-  const coaster = d.family === 'coaster' && !!d.coaster, T = d.coaster?.thickness ?? 0;
+  const coaster = (d.family === 'coaster' && !!d.coaster) || d.family === 'keychain', T = d.coaster?.thickness ?? d.keychain?.base ?? 0;   // keychains paint like a flat plate
   const revolved = !coaster && ranges[0].part !== 'stand';
   const needRel = revolved && regs.some((r) => r.kind === 'relief');
   const sider = revolved && regs.some((r) => r.kind === 'face' || r.kind === 'relief' || r.only) ? wallSider(d) : null;
@@ -123,7 +123,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
         }
         case 'face': hit = sider ? sf === (r.face === 'top' ? 2 : r.face === 'bottom' ? 3 : r.face === 'outer' ? 0 : 1) : r.face === 'top' ? top : r.face === 'bottom' ? bottom : r.face === 'outer' ? side && nr > 0.15 : side && nr < -0.15; break;
         case 'relief':
-          if (coaster) hit = R.part.startsWith('plate-') && top && (r.relief === 'raised' ? cz > T + 0.05 : cz < T - 0.05);
+          if (coaster) hit = (R.part.startsWith('plate-') || R.part === 'keychain') && top && (r.relief === 'raised' ? cz > T + 0.05 : cz < T - 0.05);
           else if (revolved && sf <= 1) {
             const rel = (sf === 0 ? outerP! : innerP!).rel(cz, th);
             hit = r.relief === 'raised' ? rel > thr : rel < -thr;

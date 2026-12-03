@@ -222,6 +222,7 @@ export class StudioView {
     this.baseColor.set(color);
     const firstFrame = this.gridSize === 0;
     if (d.family === 'coaster' && d.coaster) { const c = d.coaster, R = c.diameter / 2 + c.gap + c.wall; this.height = Math.max(20, c.floor + c.count * c.thickness + 1.5); this.gridSize = 4 * R + 20; this.centerX = c.caseOn ? (R + c.diameter / 2 + 12) / 2 : 0; }
+    else if (d.family === 'keychain' && d.keychain) { this.height = Math.max(10, d.keychain.base + d.keychain.relief); this.gridSize = d.keychain.width * 1.6 + 20; this.centerX = 0; }
     else { const size = partSize(d); this.height = size.height; this.gridSize = size.diameter; this.centerX = 0; }
     this.buildGrid();
     this.buildGhosts(d);

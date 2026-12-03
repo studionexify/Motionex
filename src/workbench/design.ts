@@ -2,7 +2,7 @@
 // a top-down section, twist / narrowing, and a surface relief. surfaceR(z, θ) is the one function the
 // mesh, the estimate and the slicer all read, so what you see is what gets printed.
 
-export type Family = 'vase' | 'pendant' | 'shade' | 'bowl' | 'coaster';
+export type Family = 'vase' | 'pendant' | 'shade' | 'bowl' | 'coaster' | 'keychain';
 export type SectionKind = 'round' | 'faceted' | 'square' | 'petal' | 'star' | 'fluted' | 'flower' | 'teeth';
 export type BaseRelief = 'smooth' | 'ribbed' | 'grooves' | 'fins' | 'rings' | 'wavy' | 'guilloche' | 'vwaves' | 'bubbles' | 'bumps' | 'pyramid' | 'diamond' | 'hammered' | 'sand';
 /** A built-in relief, a pattern id from reliefs.ts, or 'image' (imported picture / SVG / DXF / text). */
@@ -23,6 +23,7 @@ export interface Relief {
   edge?: number;
 }
 import { coasterEstimate, defaultCoaster, type CoasterSet } from './coaster';
+import { defaultKeychain, type KeychainSpec } from './keychain';
 import { bevelH, geoSd, mapGeo, patternGeo, type Geo } from './patterngeo';
 import { PATTERNS, patternById, sampleMapCubic, sampleMapVector, setEdge, setMinLine, type HeightMap } from './reliefs';
 import { defaultFitting, fitOpening, seatOf, type Fitting } from './fitting';
@@ -54,6 +55,8 @@ export interface Design {
   openBottom: boolean;
   /** Coaster set (family 'coaster'): plates, their shape and the case. */
   coaster?: CoasterSet;
+  /** Keychain (family 'keychain'): imported artwork on a flat plate with a ring hole. */
+  keychain?: KeychainSpec;
   /** Lamp fitting (pendants and table shades): holder seat, bulb, stand. See fitting.ts. */
   fitting?: Fitting;
   /** Colours: palette and regions (Modeller). */
@@ -97,6 +100,7 @@ export const FAMILIES: { id: Family; name: string; h: number; d: number; outline
   { id: 'shade', name: 'Table shade', h: 200, d: 220, outline: 'drum', hint: 'Open-ended drum for a table lamp.' },
   { id: 'bowl', name: 'Bowl & tray', h: 70, d: 180, outline: 'bowl', hint: 'Low, wide pieces.' },
   { id: 'coaster', name: 'Coasters', h: 40, d: 100, outline: 'cylinder', hint: 'A set of flat coasters and a case that holds them.' },
+  { id: 'keychain', name: 'Keychains', h: 3, d: 50, outline: 'cylinder', hint: 'Your SVG or picture as a flat keychain: raised artwork on a plate with a ring hole.' },
 ];
 
 export const SECTIONS: { id: SectionKind; name: string }[] = [
@@ -130,6 +134,7 @@ export function defaultDesign(family: Family = 'vase'): Design {
     height: o.h ?? f.h, maxDiameter: o.d ?? f.d, section: 'round', sides: 8, depth: 0.15, twist: 0, twistShape: 'linear', narrowTop: 0,
     relief: family === 'coaster' ? { kind: 'hexcells', count: 8, depth: 1, start: 0, end: 1, transition: 0.06 } : { kind: 'smooth', count: 0, depth: 0, start: 0, end: 1, transition: 0.06 }, wall: 1.5, openBottom: family === 'shade' || family === 'pendant',
     ...(family === 'coaster' ? { coaster: defaultCoaster() } : {}),
+    ...(family === 'keychain' ? { keychain: defaultKeychain(), paint: { palette: ['#ece6dc', '#2e3138'], regions: [{ id: 'art', kind: 'relief', slot: 2, on: true, relief: 'raised' }] } } : {}),   // artwork in colour 2
   };
   if (family === 'shade' || family === 'pendant') { d.fitting = defaultFitting(family); fitOpening(d); }
   return d;
@@ -335,6 +340,7 @@ export function estimate(d: Design, lineWidth = 0.5, layer = 0.24, speed = 40) {
     const e = coasterEstimate(d.coaster), c = d.coaster, span = c.caseOn ? 2 * (c.diameter / 2 + c.gap + c.wall) : c.diameter;
     return { maxDiameter: span, seconds: e.seconds, grams: e.grams, meters: e.grams / 1.24 / 2.4, warnings: [] as string[] };
   }
+  if (d.family === 'keychain' && d.keychain) { const k = d.keychain, vol = k.width * k.width * 0.6 * (k.base + k.relief * 0.4) * 0.6; return { maxDiameter: k.width, seconds: vol / 9, grams: (vol / 1000) * 1.24, meters: vol / 1000 / 2.4, warnings: [] as string[] }; }
   if (d.part === 'stand') { const e = standEstimate(d, lineWidth, layer, speed); if (e) return e; }
   const surf = makeSurface(d);
   let area = 0, maxR = 0, minR = Infinity;

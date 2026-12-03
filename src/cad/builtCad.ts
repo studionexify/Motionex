@@ -149,4 +149,4 @@ export async function cadRevolvedExportSolids(K: Kernel, d: Design, detail: Expo
     return { name: i === 0 ? (d.name || 'piece') : `${d.name || 'piece'}-seat`, part, soup: pt.soup, slots: pt.slots };
   });
 }
-export const isRevolved = (d: Design) => !(d.family === 'coaster' && !!d.coaster);
+export const isRevolved = (d: Design) => !(d.family === 'coaster' && !!d.coaster) && d.family !== 'keychain';
