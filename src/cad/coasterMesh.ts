@@ -7,6 +7,7 @@ import type { ExportScope } from '../workbench/meshbuild';
 import { buildCase, buildPlate, type PlateReport } from './coasterCad';
 import type { Kernel } from './kernel';
 import { progress } from './progress';
+import { buildKeychain } from './keychainCad';
 
 type Shape = ReturnType<Kernel['makeBaseBox']>;
 export interface CadPart { name: string; shape: Shape; dx: number; dy: number }
@@ -34,6 +35,17 @@ const keyOf = (d: Design) => JSON.stringify({ c: d.coaster, r: { ...d.relief, ma
 
 /** The set laid out as in the mesh exports: case at the origin, plates beside it. `plates` limits how many plates are listed. */
 export function coasterSolids(K: Kernel, d: Design, plates: number): CadSet {
+  if (d.family === 'keychain') {   // one exact solid, named as the preview's part so paint and scope rules apply unchanged
+    const key = JSON.stringify({ k: d.keychain, r: { ...d.relief, map: undefined } });
+    let set = cache.get(key);
+    if (!set) {
+      const b = buildKeychain(K, d);
+      set = { parts: b.report.supported ? [{ name: 'keychain', shape: b.solid, dx: 0, dy: 0 }] : [], reports: { keychain: b.report }, supported: b.report.supported, reason: b.report.reason };
+      if (cache.size > 3) cache.delete(cache.keys().next().value!);
+      cache.set(key, set);
+    }
+    return set;
+  }
   const c = d.coaster!, key = keyOf(d);
   let set = cache.get(key);
   if (!set) {
@@ -49,8 +61,8 @@ export function coasterSolids(K: Kernel, d: Design, plates: number): CadSet {
   const keep = set.parts.filter((p) => !p.name.startsWith('plate-') || Number(p.name.slice(6)) <= plates);
   return { ...set, parts: keep };
 }
-export const scopePlates = (d: Design, scope: ExportScope) => (scope === 'case' ? 0 : scope === 'plate' ? 1 : d.coaster!.count);
-export const scopeParts = (set: CadSet, scope: ExportScope) => set.parts.filter((p) => (scope === 'all' ? true : scope === 'case' ? p.name === 'case' : p.name === 'plate-1'));
+export const scopePlates = (d: Design, scope: ExportScope) => (scope === 'case' ? 0 : scope === 'plate' ? 1 : d.coaster?.count ?? 1);
+export const scopeParts = (set: CadSet, scope: ExportScope) => set.parts.filter((p) => (scope === 'all' || p.name === 'keychain' ? true : scope === 'case' ? p.name === 'case' : p.name === 'plate-1'));
 
 export interface Tess { pos: Float32Array; normal: Float32Array; idx: Uint32Array; edges: Float32Array; faceStart: Uint32Array; faceZ: Float32Array }
 /** Triangles (per-face vertices with the kernel's normals), and the B-rep's edge lines. Meshes are cached per shape and quality. */

@@ -737,3 +737,16 @@ details.mxs-group:not(.mxs-adv) > .mxs-wide, details.mxs-group:not(.mxs-adv) > .
 .mxs-actual.busy svg { animation: mxs-spin 1.2s linear infinite; }
 @keyframes mxs-spin { to { transform: rotate(360deg); } }
 @media (pointer: coarse) { .mxs-actual { height: 44px; padding: 0 20px; } }
+/* keychain designer */
+.mxs-m .mxs-row input[type="text"] { height: 34px; min-width: 0; width: 100%; border: 1px solid var(--mxs-line); border-radius: 11px; background: var(--mxs-panel); font-size: 13px; font-weight: 550; padding: 0 9px; color: inherit; }
+.mxs-row .mxs-seg { min-width: 0; margin: 0; }
+.mxs-row .mxs-seg button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mxs-kgal { max-height: 320px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.mxs-kgal .mxs-cat:first-child { padding-top: 2px; }
+.mxs-kchip canvas.mxs-kshape { width: 40px; height: 32px; }
+.mxs-kchip span { font-size: 11px; line-height: 1.15; }
+/* layer cards */
+.mxs-region-h > input[type="text"] { flex: 1 1 auto; min-width: 0; height: 30px; border: 1px solid var(--mxs-line); border-radius: 9px; background: var(--mxs-panel); padding: 0 8px; font-size: 13px; font-weight: 550; color: inherit; }
+.mxs-region-h > .mxs-grow { display: none; }
+.mxs-region-h > button { flex: none; }
+.mxs-region select { height: 28px; max-width: 100%; border: 1px solid var(--mxs-line); border-radius: 9px; background: var(--mxs-panel); font-size: 12px; padding: 0 6px; color: inherit; }

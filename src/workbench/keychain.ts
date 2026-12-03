@@ -3,11 +3,14 @@
 // Cut by the coaster's exact planar prism mesher: every height step has its own cut channel, so the walls are vertical.
 import { prism } from './coaster';
 import { heightBytes, type HeightMap } from './reliefs';
-import type { Design } from './design';
+import { planarPattern, type Design } from './design';
+import { keepsAspect, keyShape, polySd, shapeAspect, shapeOutline } from './keyshapes';
+import { offsetPolygon, type Loop, type P2 } from '../cad/curves';
 
 export type HolePos = 'tl' | 'top' | 'tr' | 'left' | 'right' | 'none';
 export type HoleKind = 'tab' | 'inside';
-export type Backing = 'outline' | 'rect' | 'capsule' | 'circle' | 'oval' | 'hexagon' | 'star' | 'heart';
+/** 'outline' (follows the artwork) or a shape id from keyshapes.ts */
+export type Backing = string;
 export type ArtMode = 'raised' | 'engraved' | 'cut';
 export interface KeychainSpec {
   /** artwork width (mm); its height follows the picture's aspect */
@@ -21,35 +24,19 @@ export interface KeychainSpec {
   plateW?: number; plateH?: number;
   /** raised border: width and height (mm); 0 = none */
   border?: number; borderH?: number;
+  /** shape parameters: count, ratio, rotation (degrees), corner rounding (mm, outline shapes) */
+  shapeN?: number; shapeR?: number; shapeRot?: number; round?: number;
+  /** surface pattern (the design's relief, as on coasters): raised or carved, and a plain margin round the edge (mm) */
+  patMode?: 'raised' | 'carved'; patBorder?: number;
+  /** exact outlines of text / SVG artwork (unit box, y up) and its width / height: the CAD solid is built from these */
+  vec?: { loops: Loop[]; aspect: number };
 }
-export const defaultKeychain = (): Required<Omit<KeychainSpec, 'map'>> & { map?: HeightMap } => ({
+export const defaultKeychain = (): Required<Omit<KeychainSpec, 'map' | 'vec'>> & Pick<KeychainSpec, 'map' | 'vec'> => ({
   width: 50, base: 2, relief: 1, hole: 4, holePos: 'tl', backing: 'outline', invert: false,
-  source: 'image', text: 'Name', font: 'system-ui, sans-serif', mode: 'raised', margin: 2, corner: 3, ring: 2.5, holeKind: 'tab', plateW: 0, plateH: 0, border: 0, borderH: 0.6,
+  source: 'image', text: 'Name', font: 'system-ui, sans-serif', mode: 'raised', margin: 2, corner: 3, ring: 2.5, holeKind: 'tab', plateW: 0, plateH: 0, border: 0, borderH: 0.6, shapeN: 0, shapeR: 0, shapeRot: 0, round: 0, patMode: 'raised', patBorder: 2,
 });
 /** Older saved keychains lack the newer fields. */
 export const keychainSpec = (k: KeychainSpec) => ({ ...defaultKeychain(), ...k });
-
-/** Unit shapes (bounding box exactly [-1, 1]²), scaled to the plate box. */
-const unitPoly = (pts: number[][]) => { const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); return pts.flatMap(([x, y]) => [(2 * (x - x0)) / (x1 - x0) - 1, (2 * (y - y0)) / (y1 - y0) - 1]); };
-const ring = (n: number, f: (t: number) => number[]) => Array.from({ length: n }, (_, i) => f((i / n) * Math.PI * 2));
-const SHAPES: Partial<Record<Backing, { poly: number[]; grow: number }>> = {   // grow: auto box over the artwork box (art + margin)
-  oval: { poly: unitPoly(ring(160, (t) => [Math.cos(t), Math.sin(t)])), grow: Math.SQRT2 },
-  hexagon: { poly: unitPoly(ring(6, (t) => [Math.cos(t + Math.PI / 2), Math.sin(t + Math.PI / 2)])), grow: 1.3 },
-  star: { poly: unitPoly(ring(10, (t) => { const r = Math.round(t / (Math.PI / 5)) % 2 ? 0.5 : 1; return [r * Math.cos(t + Math.PI / 2), r * Math.sin(t + Math.PI / 2)]; })), grow: 2 },
-  heart: { poly: unitPoly(ring(120, (t) => [16 * Math.sin(t) ** 3, 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)])), grow: 1.6 },
-};
-/** Exact signed distance (mm) to a polygon given as x,y pairs. */
-function polySd(P: number[], x: number, y: number) {
-  const n = P.length / 2; let d = Infinity, s = 1;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const ax = P[i * 2], ay = P[i * 2 + 1], bx = P[j * 2], by = P[j * 2 + 1], ex = bx - ax, ey = by - ay, wx = x - ax, wy = y - ay;
-    const t = Math.max(0, Math.min(1, (wx * ex + wy * ey) / (ex * ex + ey * ey))), dx = wx - ex * t, dy = wy - ey * t;
-    d = Math.min(d, dx * dx + dy * dy);
-    const c1 = y >= ay, c2 = y < by, c3 = ex * wy > ey * wx;
-    if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
-  }
-  return s * Math.sqrt(d);
-}
 
 /** Everything the mesher needs, in mm with the artwork centred on the origin. `box` is the plate's exact footprint. */
 export function keychainShape(spec: KeychainSpec) {
@@ -91,11 +78,17 @@ export function keychainShape(spec: KeychainSpec) {
   const shape = dist ? 'outline' : k.backing === 'outline' ? 'rect' : k.backing, ax = W / 2 + MARGIN, ay = Ha / 2 + MARGIN;
   let hw: number, hh: number;
   if (shape === 'circle') { const R = k.plateW > 0 ? k.plateW / 2 : Math.hypot(W, Ha) / 2 + MARGIN; hw = hh = R; }
-  else { const g = SHAPES[shape]?.grow ?? 1; hw = k.plateW > 0 ? k.plateW / 2 : ax * g; hh = k.plateH > 0 ? k.plateH / 2 : ay * g; }
+  else {
+    const g = keyShape(shape)?.grow ?? 1; hw = k.plateW > 0 ? k.plateW / 2 : ax * g; hh = k.plateH > 0 ? k.plateH / 2 : ay * g;
+    if (keepsAspect(shape) && !(k.plateW > 0 && k.plateH > 0)) {   // keep the picture's proportions: the box follows whichever size is set, or covers the artwork
+      const A = shapeAspect(shape, k.shapeN || undefined, k.shapeR || undefined, k.shapeRot);
+      if (k.plateW > 0) hh = hw / A; else if (k.plateH > 0) hw = hh * A; else { hw = Math.max(hw, hh * A); hh = hw / A; }
+    }
+  }
   const rc = shape === 'capsule' ? Math.min(hw, hh) : Math.max(0, Math.min(k.corner, hw, hh));
   const rectSd = (x: number, y: number) => { const qx = Math.abs(x) - hw + rc, qy = Math.abs(y) - hh + rc; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rc; };
-  const P = SHAPES[shape]?.poly.map((v, i) => v * (i % 2 ? hh : hw));
-  const backing = dist ? outlineSd : shape === 'circle' ? (x: number, y: number) => Math.hypot(x, y) - hw : P ? (x: number, y: number) => polySd(P, x, y) : rectSd;
+  const P = plateOutline(k, hw, hh);
+  const backing = dist ? outlineSd : shape === 'circle' ? (x: number, y: number) => Math.hypot(x, y) - hw : P ? (x: number, y: number) => polySd(P.poly, x, y) - P.round : rectSd;
   const span = dist ? { x: Math.max(-ob.x0, ob.x1) + MARGIN, y: Math.max(-ob.y0, ob.y1) + MARGIN } : { x: hw, y: hh };
   const box = dist ? { x0: ob.x0 - MARGIN, x1: ob.x1 + MARGIN, y0: ob.y0 - MARGIN, y1: ob.y1 + MARGIN } : { x0: -hw, x1: hw, y0: -hh, y1: hh };
   // ring hole: the backing point nearest the chosen side; a tab hole sits just outside it, an inside hole far enough in to keep the ring
@@ -109,14 +102,24 @@ export function keychainShape(spec: KeychainSpec) {
   const plate = noHole || inside ? backing : (x: number, y: number) => Math.min(backing(x, y), holeD(x, y) - RING);
   if (!noHole && !inside) { box.x0 = Math.min(box.x0, hx - rt); box.x1 = Math.max(box.x1, hx + rt); box.y0 = Math.min(box.y0, hy - rt); box.y1 = Math.max(box.y1, hy + rt); }
   const half = Math.max(-box.x0, box.x1, -box.y0, box.y1) + 1;
-  return { art, plate, holeD, half, box, hole: noHole ? null : { x: hx, y: hy, d: k.hole } };
+  return { art, plate, holeD, half, box, hole: noHole ? null : { x: hx, y: hy, d: k.hole }, hw, hh, shape, rc, outline: P, W, Ha, tab: !noHole && !inside, rt };
+}
+
+/** A library shape's plate outline in mm (flat x,y pairs) for the box ±hw × ±hh, inset by the corner rounding (the plate is that inset grown back by `round`, so corners come out as arcs). */
+export function plateOutline(spec: KeychainSpec, hw: number, hh: number): { poly: number[]; round: number; drawn: boolean } | null {
+  const k = keychainSpec(spec), s = keyShape(k.backing); if (!s) return null;
+  const u = shapeOutline(k.backing, k.shapeN || undefined, k.shapeR || undefined, k.shapeRot); if (!u) return null;
+  const pts = Array.from({ length: u.length / 2 }, (_, i) => [u[i * 2] * hw, u[i * 2 + 1] * hh] as P2);
+  const round = Math.max(0, Math.min(k.round, Math.min(hw, hh) * 0.45));
+  return { poly: (round > 0 ? offsetPolygon(pts, -round) : pts).flat(), round, drawn: !!s.poly };   // drawn: a polygon as written (not traced)
 }
 
 /** Overall size (mm): plate footprint and the tallest point. */
-export function keychainSize(spec: KeychainSpec) {
-  const k = keychainSpec(spec), { box } = keychainShape(k), top = k.mode === 'raised' && k.map ? k.relief : 0;
-  return { w: box.x1 - box.x0, h: box.y1 - box.y0, t: k.base + Math.max(top, k.border > 0 ? k.borderH : 0) };
+export function keychainSize(spec: KeychainSpec, rl?: Design['relief']) {
+  const k = keychainSpec(spec), { box } = keychainShape(k), top = k.mode === 'raised' && k.map ? k.relief : 0, pat = rl && patternOn(rl) && k.patMode !== 'carved' ? Math.min(3, Math.abs(rl.depth)) : 0;
+  return { w: box.x1 - box.x0, h: box.y1 - box.y0, t: k.base + Math.max(top + (top ? pat : 0), pat, k.border > 0 ? k.borderH : 0) };
 }
+const patternOn = (rl: Design['relief']) => rl.kind !== 'smooth' && rl.depth !== 0 && (rl.kind !== 'image' || !!rl.map);
 
 /** The keychain as one solid at the origin, z from 0 to the top of the artwork. */
 export function keychainMesh(d: Design, step: number) {
@@ -127,14 +130,21 @@ export function keychainMesh(d: Design, step: number) {
   const ch: ((x: number, y: number) => number)[] = [s.plate, s.holeD];
   if (art) { if (k.mode === 'cut') ch.push((x, y) => s.art(x, y) - 0.5); else ch.push((x, y) => s.art(x, y) - LO, (x, y) => s.art(x, y) - HI); }
   if (bw) ch.push((x, y) => s.plate(x, y) + bw);
+  // surface pattern, cut like a coaster's: a plain margin, the pattern eased in over one bevel, sharp patterns on their own edges
+  const rl = d.relief, pOn = patternOn(rl), cell = (s.box.x1 - s.box.x0) / Math.max(1, Math.round(rl.count)), pat = pOn ? planarPattern(rl, cell) : null;
+  const bev = pat ? pat.bev : 0.4, pb = k.patBorder + bw, L = pat?.sharp ? pat.levels : 0, carved = k.patMode === 'carved';
+  const pdep = Math.min(Math.abs(rl.depth), carved ? T - 0.4 : 3);
+  if (pat) { ch.push((x, y) => s.plate(x, y) + pb - bev / 2, (x, y) => s.plate(x, y) + pb + bev / 2); for (let l = 0; l < L; l++) for (const iso of [-bev / 2, bev / 2]) ch.push((x, y) => pat.edges(x / cell, y / cell)![l] - iso); }
+  const patZ = (x: number, y: number) => { if (!pat) return T; const kk = Math.min(1, Math.max(0, -(s.plate(x, y) + pb) / bev + 0.5)); if (kk <= 0) return T; const hgt = pat.height(x / cell, y / cell) * kk; return carved ? T - pdep * hgt : T + pdep * hgt; };
   return prism({
     x0: -s.half, y0: -s.half, size: 2 * s.half, step, nC: ch.length,
     evalC: (x, y, o, i) => { for (let c = 0; c < ch.length; c++) o[i + c] = ch[c](x, y); },
     keep: (x, y) => s.plate(x, y) < 0 && s.holeD(x, y) > 0 && !(art && k.mode === 'cut' && s.art(x, y) >= 0.5),
     zTop: (x, y) => {
-      const rim = bw && s.plate(x, y) > -bw ? T + bh : T;
-      if (!art || k.mode === 'cut') return rim;
-      return k.mode === 'engraved' ? (rim > T ? rim : T - depth * ramp(x, y)) : Math.max(rim, T + k.relief * ramp(x, y));
+      if (bw && s.plate(x, y) > -bw) return T + bh;
+      const base = patZ(x, y);
+      if (!art || k.mode === 'cut') return base;
+      return k.mode === 'engraved' ? Math.min(base, T - depth * ramp(x, y)) : Math.max(base, T + (k.relief + (pat && !carved ? pdep : 0)) * ramp(x, y));   // raised artwork stands on top of a raised pattern
     },
     zBot: () => 0,
   });

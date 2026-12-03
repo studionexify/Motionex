@@ -7,6 +7,7 @@ import { kernelLoaded, loadKernel, type Kernel } from '../cad/kernel';
 import { cadBuiltMesh, cadExportSolids, cadFamily, cadRevolvedExportSolids, cadRevolvedMesh, cadRevolvedStepBytes, cadStepBytes, cadUnsupported, isRevolved } from '../cad/builtCad';
 import { progress, setProgressSink } from '../cad/progress';
 import { relieflistAllowed } from '../cad/allowed';
+import { keychainCadReason } from '../cad/keychainCad';
 import type { ExportDetail } from '../cad/coasterMesh';
 let K: Kernel | null = null;
 let curId = 0;
@@ -16,8 +17,8 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
   curId = id;
   try {
     // Modeller exports must come from the B-rep: with no kernel, or a design the kernel cannot build, say so instead of writing a plain mesh.
-    // keychains are mesh-only (the planar cut mesher): no B-rep, so no strict CAD check and no exact view
-    const flat = design?.family === 'keychain';
+    // keychains with a bitmap picture or a surface pattern have no B-rep: they still export as the preview mesh
+    const flat = design?.family === 'keychain' && (!K || !!keychainCadReason(design));   // cheap check: no kernel build per message
     if (kind === 'file' && e.data.strict && !flat) {
       if (!K) throw new Error('The CAD kernel is not ready, so nothing was exported. Wait for it to start and export again.');
       const why = isRevolved(design) ? relieflistAllowed(design) : cadUnsupported(K, design);
@@ -25,7 +26,6 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
     }
     if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
     if (kind === 'cad') {
-      if (flat) { (self as any).postMessage({ id, ok: false, kind: 'cad', unsupported: true, error: 'Keychains have no exact CAD model yet: the preview is the exported mesh.', q: 'cad', key }); return; }
       if (!K) throw new Error('CAD kernel not loaded');
       const t0 = performance.now();
       if (isRevolved(design)) {

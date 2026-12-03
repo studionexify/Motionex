@@ -27,7 +27,7 @@ const place = (t: ReturnType<typeof tessellate>, dx: number, dy: number, tris?: 
 
 /** Parts as the paint rules know them: the case split into floor and wall by face height, plates as they are. */
 function placed(d: Design, parts: CadPart[], q: TessQuality): Placed[] {
-  const out: Placed[] = [], F = d.coaster!.floor;
+  const out: Placed[] = [], F = d.coaster?.floor ?? 0;
   for (const p of parts) {
     const t = tessellate(p.shape, q), full = place(t, p.dx, p.dy);
     const base = partBase(p.name);
@@ -44,7 +44,7 @@ function placed(d: Design, parts: CadPart[], q: TessQuality): Placed[] {
 export function cadUnsupported(K: Kernel, d: Design): string | null { const set = coasterSolids(K, d, 1); return set.supported ? null : set.reason ?? 'pattern not supported yet'; }
 
 export function cadBuiltMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & { edges: Float32Array; cad: unknown } {
-  const set = coasterSolids(K, d, q === 'view' ? 1 : d.coaster!.count), pl = placed(d, set.parts, q);
+  const set = coasterSolids(K, d, q === 'view' ? 1 : d.coaster?.count ?? 1), pl = placed(d, set.parts, q);
   let nt = 0, ne = 0; for (const p of pl) { nt += p.idx.length / 3; ne += p.edges.length; }
   const position = new Float32Array(nt * 9), normal = new Float32Array(nt * 9), edges = new Float32Array(ne), ranges: PartRange[] = [], faceIds = new Uint32Array(nt);
   let o = 0, eo = 0, tri = 0;
@@ -59,7 +59,7 @@ export function cadBuiltMesh(K: Kernel, d: Design, q: TessQuality): BuiltMesh & 
 
 /** Mesh-format export solids tessellated from the CAD solids: one watertight solid per part (the case's floor/wall split only drives colours). */
 export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope, detail: ExportDetail = 'standard'): ExportSolid[] {
-  const set = coasterSolids(K, d, scopePlates(d, scope)), F = d.coaster!.floor;
+  const set = coasterSolids(K, d, scopePlates(d, scope)), F = d.coaster?.floor ?? 0;
   return scopeParts(set, scope).map((p) => {
     const t = tessellate(p.shape, 'export', detail), order: number[] = [], fo: number[] = [];
     let nFloor = 0;
@@ -91,8 +91,8 @@ export async function cadStepBytes(K: Kernel, d: Design, scope: ExportScope): Pr
 export type { CadSet };
 
 
-/** Parts the kernel builds exactly: coaster sets. */
-export const cadFamily = (d: Design) => d.family === 'coaster' && !!d.coaster;
+/** Parts the kernel builds exactly: coaster sets and keychains. */
+export const cadFamily = (d: Design) => (d.family === 'coaster' && !!d.coaster) || (d.family === 'keychain' && !!d.keychain);
 
 // ── the vase family (vase, pendant, shade, bowl): the NURBS B-rep is read into the kernel, so the view, the mesh exports and the
 // STEP all come from one solid and the view draws its true edges

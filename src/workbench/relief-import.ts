@@ -1,6 +1,7 @@
 // Turn a picture, SVG, DXF drawing or a line of text into a relief height map (dark = raised).
 import { bytesToMap, type HeightMap } from './reliefs';
-import { normaliseLoops, parseDxf as parseDxfExact, parseSvg } from '../cad/vectorImport';
+import { normaliseLoops, parseDxf as parseDxfExact, parseSvg, pathToLoops } from '../cad/vectorImport';
+import { loopPoints as loopPointsOf } from '../cad/trace';
 import type { Loop } from '../cad/curves';
 import { textPath, textVector } from '../cad/textOutline';
 
@@ -123,3 +124,25 @@ export async function fileToVector(file: File): Promise<{ loops: Loop[]; notes: 
 
 /** Exact outlines of a line of text (glyph curves of the bundled font). */
 export const textToVector = (text: string, font: string): { loops: Loop[]; notes: string[] } | null => { const v = textVector(text, font); return v ? { loops: v.loops, notes: v.notes } : null; };
+
+/** Keychain artwork as exact outlines: loops in the unit box [0, 1]² (y up, stretched to it) and the drawing's true width / height. */
+export interface KeyVec { loops: Loop[]; aspect: number }
+const loopsBox = (loops: Loop[]) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const l of loops) for (const [x, y] of loopPointsOf(l)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return { w: x1 - x0, h: y1 - y0 }; };
+export function textToKeyVec(text: string, font: string): KeyVec | null {
+  const v = pathToLoops(textPath(text || ' ', font).commands as never); if (!v.loops.length) return null;
+  const b = loopsBox(v.loops); return { loops: normaliseLoops(v, true, 0).loops, aspect: b.w / Math.max(1e-9, b.h) };
+}
+export async function fileToKeyVec(file: File): Promise<KeyVec | null> {
+  if (!/\.svg$/i.test(file.name) && !file.type.includes('svg')) return null;
+  const v = parseSvg(await file.text()); if (!v.loops.length) return null;
+  const b = loopsBox(v.loops); return { loops: normaliseLoops(v, true, 0).loops, aspect: b.w / Math.max(1e-9, b.h) };
+}
+/** The raster the preview mesh reads, drawn from the same outlines, so the mesh and the CAD solid agree. */
+export function keyVecToMap(v: KeyVec): HeightMap {
+  const long = MAX, W = v.aspect >= 1 ? long : Math.max(8, Math.round(long * v.aspect)), H = v.aspect >= 1 ? Math.max(8, Math.round(long / v.aspect)) : long;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#000'; g.beginPath();
+  for (const l of v.loops) { const p = loopPointsOf(l); p.forEach(([x, y], i) => (i ? g.lineTo(x * W, (1 - y) * H) : g.moveTo(x * W, (1 - y) * H))); g.closePath(); }
+  g.fill('evenodd');
+  return canvasToMap(c, 0);
+}

@@ -21,7 +21,7 @@ export function relieflistAllowed(d: Design): string | null {
 /** Is this relief offered for this family? Coasters: the patterns that passed the survey; the vase family: plain and outside ribs. */
 export function offers(family: string, id: string): boolean {
   if (id === 'image') return true;   // an imported SVG, DXF or text (kept as exact outlines)
-  if (family === 'coaster') return !NO_CAD_PATTERNS.has(id) && (COASTER_PATTERNS ? COASTER_PATTERNS.has(id) : true);
+  if (family === 'coaster' || family === 'keychain') return !NO_CAD_PATTERNS.has(id) && (COASTER_PATTERNS ? COASTER_PATTERNS.has(id) : true);
   if (family === 'bowl' && id === 'rings') return false;
   return VASE_RELIEFS.includes(id);
 }
