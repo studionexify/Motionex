@@ -11,6 +11,7 @@ import { fileToMap, fileToVector, textToMap, textToVector } from './relief-impor
 import { offers, sanitizeDesign, EXACT_PATTERNS } from '../cad/allowed';
 import { patternGeo } from './patterngeo';
 import { caseHeight, COASTER_SHAPES } from './coaster';
+import type { Backing, HolePos } from './keychain';
 import { DEFAULT_SLICE, nozzleLimits, unpackSegs, wallLines, motionSamples, newZone, PRINTERS, slice, type GenResult, type MotionZone, type SliceSettings } from './generator';
 import { StudioView, type ColorBy, type PathStyle } from './viewport';
 import { newRule, prepareRules, ruleWeight, rowsToRects, type Rule } from './rules';
@@ -101,6 +102,7 @@ const ICON: Record<string, string> = {
   cube: 'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10', beads: 'M4 9h16a3 3 0 0 1 0 6H4a3 3 0 0 1 0-6z', tubes: 'M6 7a2 2 0 1 0 0 4M6 13a2 2 0 1 0 0 4M6 7h14M6 11h14M6 13h14M6 17h14',
   palette: 'M12 3a9 9 0 1 0 0 18c1 0 2-1 1.5-2.5S14 15 16 15h2a3 3 0 0 0 3-3c0-5-4-9-9-9zM7.5 11v.01M10 7v.01M15 7v.01', info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5v.01',
   chev: 'm9 6 6 6-6 6', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', weight: 'M6 8h12l2 13H4zM9 8a3 3 0 0 1 6 0',
+  keychain: 'M9 9a3 3 0 1 1 0-.01M11 11l3 3h6v6h-6v-6',
   coaster: 'M3 9c0-2 4-3.5 9-3.5S21 7 21 9v1.5c0 2-4 3.5-9 3.5S3 12.5 3 10.5zM3 13.5c0 2 4 3.5 9 3.5s9-1.5 9-3.5',
   vase: 'M8 3h8M9 3c0 3-4 5-4 10a7 7 0 0 0 14 0c0-5-4-7-4-10', pendant: 'M12 2v5M5 17a7 7 0 0 1 14 0zM10 20h4', shade: 'M7 4h10l3 11H4zM12 15v5M8 20h8', bowl: 'M3 10h18a9 7 0 0 1-18 0zM8 21h8',
 };
@@ -124,7 +126,7 @@ const WAVES: [WaveShape, string][] = [['sine', 'Smooth'], ['rounded', 'Rounded']
 export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => void {
   const host = opts.host, canDownload = opts.download !== false, M = opts.mode === 'modeller';
   /** The Modeller makes vases, bowls and coasters; lamps belong to the Studio. */
-  const FAMS = M ? FAMILIES.filter((f) => f.id !== 'pendant' && f.id !== 'shade') : FAMILIES;
+  const FAMS = M ? FAMILIES.filter((f) => f.id !== 'pendant' && f.id !== 'shade') : FAMILIES.filter((f) => f.id !== 'keychain');
   const KEY = M ? 'modeller.state.v1' : KEY_STUDIO, LIB = M ? 'modeller.library.v1' : LIB_STUDIO;
   const saved = ls.get<Partial<State>>(KEY, {});
   const S: State = {
@@ -619,7 +621,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (S.step === 'design') {
       for (const f of FAMS) {
         const b = h('button', { class: `mxs-fam${S.design.family === f.id ? ' on' : ''}`, title: f.hint }, icon(f.id, 20), h('span', {}, f.name));
-        b.onclick = () => { if (S.design.family === f.id) return; const name = S.design.name, pal = S.design.paint?.palette; S.design = defaultDesign(f.id as Family); S.design.name = name; if (M && pal) S.design.paint = { palette: [...pal], regions: [] }; changed(true); renderAll(); };
+        b.onclick = () => { if (S.design.family === f.id) return; const name = S.design.name, pal = S.design.paint?.palette; S.design = defaultDesign(f.id as Family); S.design.name = name; if (M && pal) S.design.paint = { palette: [...pal], regions: S.design.paint?.regions ?? [] }; changed(true); renderAll(); };
         strip.append(b);
       }
       return;
@@ -766,6 +768,23 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     right.append(group('Pattern', h('p', { class: 'mxs-hint mxs-keep' }, 'Pick any relief in the Relief tab, then choose Raised, Carved or Cut through. The Nets group has open patterns made for cut-through coasters.')));
   }
 
+  function keychainPanel() {
+    const k = D().keychain!, ch = () => dChange();
+    const fileIn = h('input', { type: 'file', accept: '.svg,.png,.jpg,.jpeg,.webp,image/*', hidden: true }) as HTMLInputElement, status = h('p', { class: 'mxs-hint mxs-live' });
+    fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { k.map = await fileToMap(f, importOpts); dChange(); renderPanel(); } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
+    const up = h('button', { class: 'mxs-btn mxs-wide' }, icon('export'), 'Upload SVG or picture…'); up.onclick = () => fileIn.click();
+    right.append(group('Artwork', fileIn, k.map ? mapPreview(k.map) : null, up, status,
+      row('Invert', toggle(() => k.invert, (v) => (k.invert = v), ch)),
+      h('p', { class: 'mxs-hint' }, 'Dark parts are raised (use Invert for light ones). Logos and line art give the cleanest edges.')));
+    right.append(group('Keychain',
+      row('Width', num(() => k.width, (v) => (k.width = v), 20, 120, 1, 'mm', ch), 'Width of the artwork.'),
+      row('Base', num(() => k.base, (v) => (k.base = v), 1, 6, 0.2, 'mm', ch)),
+      row('Relief height', num(() => k.relief, (v) => (k.relief = v), 0, 4, 0.2, 'mm', ch)),
+      row('Backing', select<Backing>([['outline', 'Follow the outline'], ['rect', 'Rounded rectangle'], ['circle', 'Circle']], () => k.backing, (v) => (k.backing = v), ch), 'Pick a rectangle or circle for photos or artwork in several pieces.'),
+      row('Hole', num(() => k.hole, (v) => (k.hole = v), 2, 10, 0.5, 'mm', ch)),
+      row('Hole position', select<HolePos>([['tl', 'Top left'], ['top', 'Top'], ['tr', 'Top right']], () => k.holePos, (v) => (k.holePos = v), ch))));
+  }
+
   /** Lamp fitting: how the lamp holder mounts, the bulb that must fit, and the stand of a table shade. */
   function fittingGroup() {
     const d = D(), f = fittingOf(d), F = () => (d.fitting ??= defaultFitting(d.family));
@@ -817,6 +836,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function designPanel() {
     right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', M ? 'Colours' : 'Appearance']], () => S.designTab, (v) => { S.designTab = v; renderPanel(); renderTools(); }));
     if (S.designTab === 'shape' && D().family === 'coaster' && D().coaster) { coasterShapePanel(); return; }
+    if (S.designTab !== 'look' && D().family === 'keychain' && D().keychain) { keychainPanel(); return; }   // keychains: the artwork is the relief
     if (S.designTab === 'shape') {
       const editor = profileEditor();
       right.append(group('Piece profile', editor.el,
