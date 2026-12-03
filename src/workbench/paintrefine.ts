@@ -26,6 +26,7 @@ export function refinePaint(d: Design, m: PaintMesh, opt: RefineOptions): PaintM
       nrm[t * 3] = nx / l; nrm[t * 3 + 1] = ny / l; nrm[t * 3 + 2] = nz / l;
       const vx = S[k + 6] - S[k + 3], vy = S[k + 7] - S[k + 4], vz = S[k + 8] - S[k + 5];
       longest[t] = Math.max(ux * ux + uy * uy + uz * uz, wx * wx + wy * wy + wz * wz, vx * vx + vy * vy + vz * vz);
+      if (l / Math.sqrt(longest[t] || 1) < 0.02) longest[t] = 0;   // a sliver (< 0.02 mm across): its edges' midpoints would weld onto its neighbour's, so it is never split on its own account
     }
     const markTri = (t: number) => { if (longest[t] <= minE2) return; for (let e = 0; e < 3; e++) marked.add(key(ids[t * 3 + e], ids[t * 3 + (e + 1) % 3])); };
     for (let t = 0; t < n; t++) {
@@ -115,6 +116,6 @@ function split(m: PaintMesh, ids: Uint32Array, key: (a: number, b: number) => nu
 /** Export path: a painted piece is split along its colour edges (0.3 mm floor), an unpainted one is returned as it is. */
 export function refineForExport(d: Design, soup: Float32Array, ranges: PartRange[], faceIds?: Uint32Array): { soup: Float32Array; slots?: Uint8Array; faceIds?: Uint32Array } {
   if (!paintActive(d)) return { soup, faceIds };
-  const r = refinePaint(d, { soup, ranges, faceIds }, { minEdge: 0.3, rounds: 2 });
+  const r = refinePaint(d, { soup, ranges, faceIds }, { minEdge: 0.3, rounds: 3 });
   return { soup: r.soup, slots: r.slots, faceIds: r.faceIds };
 }

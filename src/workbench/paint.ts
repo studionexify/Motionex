@@ -30,7 +30,7 @@ export interface PaintRegion {
   /** cadface: ids of whole B-rep faces of the CAD model (vase family), the same in the view and in every export */
   faces?: number[];
 }
-export interface PaintSet { palette: string[]; /** Layer names (index = palette index); unset: 'Body', 'Colour n' */ names?: string[]; regions: PaintRegion[]; /** Gap fill: patches of one colour smaller than this (mm²) take the colour around them. 0 / unset: off. */ gapArea?: number }
+export interface PaintSet { palette: string[]; /** Layer names (index = palette index); unset: 'Body', 'Colour n' */ names?: string[]; /** Layers: hidden colours (their regions are left out of the view and every export, showing what is under them) */ hidden?: number[]; /** Layers: locked colours (no other colour paints over them) */ locked?: number[]; regions: PaintRegion[]; /** Gap fill: patches of one colour smaller than this (mm²) take the colour around them. 0 / unset: off. */ gapArea?: number }
 /** One printed part inside a mesh: its triangle range and where its own origin sits (coaster plates are laid out side by side). */
 export interface PartRange { part: string; from: number; to: number; ox: number; oy: number }
 
@@ -59,7 +59,7 @@ export const newRegion = (kind: PaintKind, d: Design, slot = 2): PaintRegion => 
 };
 
 /** The regions that do something. */
-export const activeRegions = (d: Design) => (d.paint?.regions ?? []).filter((r) => r.on);
+export const activeRegions = (d: Design) => (d.paint?.regions ?? []).filter((r) => r.on && !d.paint?.hidden?.includes(r.slot));
 export const paintActive = (d: Design) => activeRegions(d).length > 0;
 /** Highest palette slot any region uses (1 when nothing is painted). */
 export function slotsUsed(d: Design): number { return activeRegions(d).reduce((m, r) => Math.max(m, r.slot), 1); }
@@ -98,7 +98,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
   const sider = revolved && regs.some((r) => r.kind === 'face' || r.kind === 'relief' || r.only) ? wallSider(d) : null;
   const outerP = needRel ? surfaceParts(d, 'outer') : null, innerP = needRel ? surfaceParts(d, 'inner') : null;
   const thr = 0.25 * Math.abs(d.relief.depth), TAU = Math.PI * 2;
-  const masks = new Map<string, Uint8Array>();
+  const masks = new Map<string, Uint8Array>(), locked = d.paint?.locked ?? [];
   if (regs.some((r) => r.kind === 'brush' && r.strokes?.length)) brushMasks(soup, ranges, regs, masks);
   if (regs.some((r) => r.kind === 'fill' && r.strokes?.length)) fillMasks(d, soup, ranges, regs, masks, faceIds);
   let ri = 0;
@@ -134,7 +134,7 @@ export function triangleSlots(d: Design, soup: ArrayLike<number>, ranges: PartRa
         case 'cadface': hit = !!faceIds && !!r.faces?.includes(faceIds[t]); break;
       }
       if (hit && r.part && r.kind !== 'part' && !partMatches(r.part, R.part)) hit = false;   // band / stripes / face limited to one part (a coaster's plates or its case)
-      if (hit) slot = r.slot;
+      if (hit && (r.slot === slot || !locked.includes(slot))) slot = r.slot;   // a locked colour keeps its triangles
     }
     out[t] = slot;
   }

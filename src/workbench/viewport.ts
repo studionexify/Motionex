@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
-import { arcDist, ringHit } from './paint';
+import { arcDist, paintActive, ringHit } from './paint';
+import { refinePaint } from './paintrefine';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
 import type { ExportDetail } from '../cad/coasterMesh';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
@@ -402,7 +403,9 @@ export class StudioView {
     this.cancelledKey = ''; const d = this.design, key = this.shapeKey;
     this.request({ d, q: this.cadFirst(d) ? 'cad' : 'view', key, seq: ++this.meshSeq });
   }
-  private applyMesh(m: BuiltMesh) {
+  /** The mesh as built, before any split along colour edges (the shown mesh, `built`, may be a refined copy of it). */
+  private raw: BuiltMesh | null = null;
+  private setGeometry(m: BuiltMesh) {
     this.built = m;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
@@ -414,6 +417,10 @@ export class StudioView {
       this.mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       this.scene.add(this.mesh);
     }
+  }
+  private applyMesh(m: BuiltMesh) {
+    this.raw = m;
+    this.setGeometry(m);
     // true B-rep edges of the CAD model, drawn as lines over the shaded faces
     if (this.edgeLines) { this.scene.remove(this.edgeLines); this.edgeLines.geometry.dispose(); this.edgeLines = null; }
     if (m.edges && m.edges.length) {
@@ -421,9 +428,17 @@ export class StudioView {
       this.edgeLines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x4a4f58, transparent: true, opacity: 0.55 }));
       this.edgeLines.visible = this.showModel; this.scene.add(this.edgeLines);
     }
-    this.mesh.visible = this.showModel; this.meshFamily = this.design ? `${this.design.family}|${this.design.part ?? ''}` : '';
+    this.mesh!.visible = this.showModel; this.meshFamily = this.design ? `${this.design.family}|${this.design.part ?? ''}` : '';
     this.paintMesh();
     this.draw();
+  }
+  /** Every triangle takes the colour of its palette slot (Layers: Solo greys the rest, a hidden colour shows as the body). */
+  private colourSlots(slots: Uint8Array) {
+    const col = this.mesh!.geometry.getAttribute('color') as THREE.BufferAttribute, c = col.array as Float32Array;
+    const lv = this.layerView, pal = this.design!.paint!.palette;
+    const pc = pal.map((h, i) => new THREE.Color(lv && lv.solo && lv.solo !== i + 1 ? '#8a8a8a' : lv?.hidden.includes(i + 1) ? pal[0] : h));
+    for (let t = 0; t < slots.length; t++) { const col3 = pc[slots[t] - 1] ?? pc[0]; for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col3.r; c[o + 1] = col3.g; c[o + 2] = col3.b; } }
+    col.needsUpdate = true;
   }
   /** Colour the mesh: base colour, mixed with rule colours where a rule applies. */
   private layerView: { solo: number; hidden: number[] } | null = null;
@@ -431,18 +446,19 @@ export class StudioView {
   setLayerView(v: { solo: number; hidden: number[] } | null) { this.layerView = v; this.paintMesh(); this.draw(); }
   setHighlight(fn: ((z: number, a: number, r: number) => [number, number, number] | null) | null) { this.highlight = fn; this.paintMesh(); this.draw(); }
   private paintMesh() {
-    const m = this.built;
-    if (!this.mesh || !this.design || !m) return;
-    const col = this.mesh.geometry.getAttribute('color') as THREE.BufferAttribute, c = col.array as Float32Array;
-    const base = this.baseColor, fn = this.highlight, H = this.design.height;
-    // painted colours (Modeller): every triangle takes the colour of its palette slot
-    const slots = !fn ? meshSlots(this.design, m) : null;
-    if (slots && this.design.paint) {
-      const lv = this.layerView, pal = this.design.paint.palette;
-      const pc = pal.map((h, i) => new THREE.Color(lv && lv.solo && lv.solo !== i + 1 ? '#8a8a8a' : lv?.hidden.includes(i + 1) ? pal[0] : h));
-      for (let t = 0; t < slots.length; t++) { const col3 = pc[slots[t] - 1] ?? pc[0]; for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col3.r; c[o + 1] = col3.g; c[o + 2] = col3.b; } }
-      col.needsUpdate = true; return;
+    if (!this.mesh || !this.design || !this.built) return;
+    const fn = this.highlight, raw = this.raw;
+    // Modeller: split the shown mesh along its colour edges too, so the screen matches the export (a huge mesh is shown as built)
+    if (!fn && raw && this.design.paint && paintActive(this.design) && raw.position.length / 9 < 600_000) {
+      const r = refinePaint(this.design, { soup: raw.position, normal: raw.normal, ranges: raw.ranges ?? [{ part: isStandPart(this.design) ? 'stand' : 'piece', from: 0, to: raw.position.length / 9, ox: 0, oy: 0 }], faceIds: raw.faceIds }, { minEdge: 0.5, rounds: 3, maxTriangles: 1_500_000 });
+      if (r.soup !== this.built.position) { this.setGeometry(r.soup === raw.position ? raw : { ...raw, position: r.soup, normal: r.normal!, ranges: raw.ranges ? r.ranges : undefined, faceIds: r.faceIds, triangles: r.soup.length / 9 }); this.mesh.visible = this.showModel; }
+      this.colourSlots(r.slots); return;
     }
+    if (raw && this.built !== raw) { this.setGeometry(raw); this.mesh.visible = this.showModel; }
+    const m = this.built, col = this.mesh.geometry.getAttribute('color') as THREE.BufferAttribute, c = col.array as Float32Array;
+    const base = this.baseColor, H = this.design.height;
+    const slots = !fn ? meshSlots(this.design, m) : null;
+    if (slots) { this.colourSlots(slots); return; }
     if (!fn) { for (let k = 0; k < c.length; k += 3) { c[k] = base.r; c[k + 1] = base.g; c[k + 2] = base.b; } col.needsUpdate = true; return; }
     // colour per grid point, then spread to the triangles that use it
     const W = m.outer.cols + 1, G = (m.outer.rows + 1) * W, G2 = (m.inner.rows + 1) * W;

@@ -947,40 +947,54 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       right.append(group('Render', row('Colour', c), sw));
     }
   }
-  /** Modeller: one layer per colour, like an image editor. Eye and Solo only change what is shown; Merge, Clear and Delete change the painting. */
-  const layerView = { solo: 0, hidden: new Set<number>() };
+  /** Modeller: one layer per colour, like an image editor. Hide and Lock are saved and every export follows them; Solo only changes the view. */
+  const layerView = { solo: 0 };
   function layersPanel() {
     const d = D(), P = d.paint ?? (d.paint = defaultPaint());
-    const show = () => view.setLayerView(layerView.solo || layerView.hidden.size ? { solo: layerView.solo, hidden: [...layerView.hidden] } : null);
+    const show = () => view.setLayerView(layerView.solo ? { solo: layerView.solo, hidden: [] } : null);
     const redo = () => { if (paintActive(d)) colourFmt(); changed(true); renderPanel(); renderTools(); };
+    const label = (j: number) => P.names?.[j] ?? (j === 0 ? 'Body' : `Colour ${j + 1}`);
+    const flip = (key: 'hidden' | 'locked', slot: number) => { const a = P[key] ?? []; P[key] = a.includes(slot) ? a.filter((x) => x !== slot) : [...a, slot]; if (!P[key]!.length) delete P[key]; redo(); };
+    // stacking: a layer's regions moved to the end of the list paint over everything else, to the start under everything
+    const stack = (slot: number, top: boolean) => { const mine = P.regions.filter((r) => r.slot === slot), rest = P.regions.filter((r) => r.slot !== slot); P.regions = top ? [...rest, ...mine] : [...mine, ...rest]; redo(); };
     const list = h('div', { class: 'mxs-regions' });
     P.palette.forEach((c, i) => {
-      const slot = i + 1, n = P.regions.filter((r) => r.slot === slot).length, active = brushSlot === slot;
-      const name = h('input', { type: 'text', value: P.names?.[i] ?? (i === 0 ? 'Body' : `Colour ${slot}`), 'aria-label': `Layer ${slot} name`, maxlength: '24' }) as HTMLInputElement;
+      const slot = i + 1, n = P.regions.filter((r) => r.slot === slot).length, active = brushSlot === slot, hid = !!P.hidden?.includes(slot), lock = !!P.locked?.includes(slot);
+      const name = h('input', { type: 'text', value: label(i), 'aria-label': `Layer ${slot} name`, maxlength: '24' }) as HTMLInputElement;
       name.onchange = () => { (P.names ??= [])[i] = name.value; persist(); };
-      const eye = ibtn('eye', layerView.hidden.has(slot) ? 'Show layer' : 'Hide layer', () => { if (layerView.hidden.has(slot)) layerView.hidden.delete(slot); else layerView.hidden.add(slot); show(); renderPanel(); });
-      const solo = h('button', { class: `mxs-btn mxs-sm${layerView.solo === slot ? ' mxs-accent' : ''}`, title: 'Solo: show only this colour, everything else greyed', 'aria-pressed': String(layerView.solo === slot) }, 'Solo');
+      const eye = ibtn('eye', hid ? 'Show layer (exports carry it again)' : 'Hide layer: left out of the view and of every export', () => flip('hidden', slot));
+      eye.setAttribute('aria-pressed', String(!hid));
+      const lk = h('button', { class: `mxs-btn mxs-sm${lock ? ' mxs-accent' : ''}`, title: 'Lock: no other colour paints over this layer, and it cannot be cleared or merged', 'aria-pressed': String(lock) }, lock ? 'Locked' : 'Lock');
+      lk.onclick = () => flip('locked', slot);
+      const solo = h('button', { class: `mxs-btn mxs-sm${layerView.solo === slot ? ' mxs-accent' : ''}`, title: 'Solo: show only this colour, everything else greyed (view only)', 'aria-pressed': String(layerView.solo === slot) }, 'Solo');
       solo.onclick = () => { layerView.solo = layerView.solo === slot ? 0 : slot; show(); renderPanel(); };
       const pick = h('button', { class: `mxs-btn mxs-sm${active ? ' mxs-accent' : ''}`, title: 'Paint with this layer: the brush, fill and eraser tools use it' }, active ? 'Painting' : 'Paint');
       pick.onclick = () => { brushSlot = slot; renderPanel(); renderTools(); };
-      const merge = P.palette.length > 1 ? h('select', { title: 'Merge this layer into another: its regions take that colour and this layer goes', 'aria-label': 'Merge into' }, h('option', { value: '' }, 'Merge into…'), ...P.palette.map((_, j) => (j === i ? null : h('option', { value: String(j + 1) }, P.names?.[j] ?? (j === 0 ? 'Body' : `Colour ${j + 1}`))))) as HTMLSelectElement : null;
+      const up = i > 0 && n ? ibtn('chev', 'Bring to front: paints over the other layers', () => stack(slot, true)) : null;
+      const down = i > 0 && n ? ibtn('chev', 'Send to back: the other layers paint over it', () => stack(slot, false)) : null;
+      if (up) up.style.transform = 'rotate(-90deg)'; if (down) down.style.transform = 'rotate(90deg)';
+      const dup = i > 0 && P.palette.length < MAX_COLOURS ? h('button', { class: 'mxs-btn mxs-sm', title: 'Duplicate: a new layer painting the same places, on top' }, 'Duplicate') : null;
+      if (dup) dup.onclick = () => { P.palette.push(c); const to = P.palette.length; (P.names ??= [])[to - 1] = `${label(i)} copy`; P.regions.push(...P.regions.filter((r) => r.slot === slot).map((r) => ({ ...structuredClone(r), id: `${r.id}-${to}-${Date.now().toString(36)}`, slot: to }))); brushSlot = to; redo(); };
+      const merge = P.palette.length > 1 && !lock ? h('select', { title: 'Merge this layer into another: its regions take that colour and this layer goes', 'aria-label': 'Merge into' }, h('option', { value: '' }, 'Merge into…'), ...P.palette.map((_, j) => (j === i ? null : h('option', { value: String(j + 1) }, label(j))))) as HTMLSelectElement : null;
       if (merge) merge.onchange = () => { const to = +merge.value; if (!to) return; for (const r of P.regions) { if (r.slot === slot) r.slot = to; } removeLayer(slot, to); };
-      const clear = i > 0 ? h('button', { class: 'mxs-btn mxs-sm', title: 'Erase everything painted with this colour (the colour stays)' }, 'Clear') : null;
+      const clear = i > 0 && !lock ? h('button', { class: 'mxs-btn mxs-sm', title: 'Erase everything painted with this colour (the colour stays)' }, 'Clear') : null;
       if (clear) clear.onclick = () => { P.regions = P.regions.filter((r) => r.slot !== slot); redo(); };
-      const del = i > 0 ? ibtn('trash', 'Delete layer: what it painted goes back to the body colour', () => removeLayer(slot, 1)) : null;
-      list.append(h('div', { class: `mxs-region${layerView.hidden.has(slot) ? ' off' : ''}` }, h('div', { class: 'mxs-region-h' }, h('span', { class: 'mxs-slot', style: `background:${c}` }), name, h('span', { class: 'mxs-grow' }), eye, del),
-        h('div', { class: 'mxs-btnrow mxs-wrap' }, pick, solo, clear, merge), h('p', { class: 'mxs-hint mxs-keep' }, i === 0 ? 'The body: shows wherever nothing else is painted.' : `${n} region${n === 1 ? '' : 's'} paint this colour.`)));
+      const del = i > 0 && !lock ? ibtn('trash', 'Delete layer: what it painted goes back to the body colour', () => removeLayer(slot, 1)) : null;
+      list.append(h('div', { class: `mxs-region${hid ? ' off' : ''}` }, h('div', { class: 'mxs-region-h' }, h('span', { class: 'mxs-slot', style: `background:${c}` }), name, h('span', { class: 'mxs-grow' }), up, down, eye, del),
+        h('div', { class: 'mxs-btnrow mxs-wrap' }, pick, solo, lk, dup, clear, merge), h('p', { class: 'mxs-hint mxs-keep' }, i === 0 ? 'The body: shows wherever nothing else is painted.' : `${n} region${n === 1 ? '' : 's'} paint this colour${hid ? ' (hidden: not exported)' : ''}.`)));
     });
     const removeLayer = (slot: number, to: number) => {
       P.palette.splice(slot - 1, 1); P.names?.splice(slot - 1, 1);
-      const map = (s: number) => (s === slot ? to : s > slot ? s - 1 : s), fix = (s: number) => (s === slot ? Math.max(1, to > slot ? to - 1 : to) : s > slot ? s - 1 : s);
-      for (const r of P.regions) r.slot = fix(r.slot);
-      layerView.hidden = new Set([...layerView.hidden].filter((s) => s !== slot).map(map)); layerView.solo = layerView.solo === slot ? 0 : layerView.solo > slot ? layerView.solo - 1 : layerView.solo;
+      const map = (s: number) => (s === slot ? Math.max(1, to > slot ? to - 1 : to) : s > slot ? s - 1 : s);
+      for (const r of P.regions) r.slot = map(r.slot);
+      for (const key of ['hidden', 'locked'] as const) { if (P[key]) { P[key] = [...new Set(P[key]!.filter((s) => s !== slot).map(map))]; if (!P[key]!.length) delete P[key]; } }
+      layerView.solo = layerView.solo === slot ? 0 : layerView.solo > slot ? layerView.solo - 1 : layerView.solo;
       brushSlot = Math.min(brushSlot > slot ? brushSlot - 1 : brushSlot, P.palette.length) || 1; show(); redo();
     };
-    right.append(group('Layers', list, h('p', { class: 'mxs-hint mxs-keep' }, 'One layer per colour. Pick a layer, then paint on the model: the paint goes onto that layer. Solo isolates it; the eraser puts the body colour back. Hide and Solo are only a view: exports always carry every layer.')));
+    const hidden = P.hidden?.length ?? 0;
+    right.append(group('Layers', list, hidden ? h('p', { class: 'mxs-hint mxs-amber mxs-keep' }, `${hidden} hidden layer${hidden === 1 ? ' is' : 's are'} left out of exports.`) : null,
+      h('p', { class: 'mxs-hint mxs-keep' }, 'One layer per colour. Pick a layer, then paint on the model: the paint goes onto that layer. Arrows change which layer is on top. Lock protects a layer; Hide leaves it out of the view and the exports; Solo only greys the rest on screen.')));
   }
-  /** Modeller: colours painted by region, exported as filaments (Bambu Studio style). */
   let pendingCad: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number } | null = null;
   /** Colour (or, on a second click, uncolour) one B-rep face with the active colour. */
   function applyCadFace(id: number) {
@@ -1361,7 +1375,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     if (paintTool === 'face') {   // CAD face: a whole B-rep face, the same one in the view and in every export (vase family; the exact model must be showing)
       const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
       const id = view.faceIdOf(hit.tri);
-      if (id === null) { pendingCad = { p: hit.p, n: hit.n, ox: hit.ox, oy: hit.oy }; if (!view.actualOn()) view.showActual(); toast('Building the exact model: the face is coloured as soon as it appears. (CAD faces: vase, pendant, shade, bowl.)'); return; }
+      if (id === null) { pendingCad = { p: hit.p, n: hit.n, ox: hit.ox, oy: hit.oy }; if (!view.actualOn()) view.showActual(); toast('Building the exact model: the face is coloured as soon as it appears. (CAD faces: vase, pendant, shade, bowl, coasters.)'); return; }
       applyCadFace(id); return;
     }
     if (paintTool === 'height') {   // height range: one click colours a band of the piece around the clicked height
