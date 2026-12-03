@@ -4,6 +4,7 @@
 // every triangle gets its slot from its own position and direction, whatever quality the mesh was built at.
 import { floorOf, profileRadiusAt, surfaceParts, twistAt, type Design } from './design';
 import { weldIds } from '../io/modelexport';
+import { isStandPart } from './fitting';
 import type { StepPaint } from '../io/step';
 
 export type PaintKind = 'band' | 'stripes' | 'face' | 'relief' | 'part' | 'brush' | 'fill' | 'cadface';
@@ -298,11 +299,46 @@ function gapFill(soup: ArrayLike<number>, ranges: PartRange[], out: Uint8Array, 
 
 /** STEP colours of a painted design: a colour needs a whole B-rep face or part, so 'part' regions and 'face' regions (outer, inner, top, bottom) are carried;
  *  layers, stripes, brush strokes, fills and relief cut across faces and stay in the mesh formats. `skipped` counts them. */
+/** Band and stripe regions the STEP file can keep: revolved pieces only, and stripes only where their edges are lines of the wall's own
+ *  pattern frame (they follow the twist, or there is no twist). */
+const stepCuttable = (d: Design, r: PaintRegion) => d.family !== 'coaster' && !isStandPart(d) && (r.kind === 'band' || (r.kind === 'stripes' && (!!r.follow || !d.twist)));
+/** Where the walls are cut so every face takes one colour: heights (mm) and pattern angles in [0, 2π). null: nothing to cut. */
+export function stepCuts(d: Design): { z: number[]; a: number[] } | null {
+  const regs = activeRegions(d).filter((r) => stepCuttable(d, r)); if (!regs.length) return null;
+  const z: number[] = [], a: number[] = [], TAU = Math.PI * 2;
+  for (const r of regs) {
+    if (r.from !== undefined) z.push(r.from);
+    if (r.to !== undefined) z.push(r.to);
+    if (r.kind !== 'stripes') continue;
+    const n = Math.max(1, r.count ?? 1), ph = (r.phase ?? 0) / 360, duty = r.duty ?? 0.5;
+    if (duty <= 0 || duty >= 1) continue;   // all or nothing: no edges
+    for (let k = 0; k < n; k++) for (const e of [k - ph, k + duty - ph]) { const v = ((e * TAU) / n) % TAU; a.push(v < 0 ? v + TAU : v); }
+  }
+  return { z, a };
+}
 export function stepPaint(d: Design): (StepPaint & { skipped: number }) | undefined {
   const P = d.paint; if (!P || !paintActive(d)) return undefined;
-  const regs = activeRegions(d);
+  const regs = activeRegions(d), TAU = Math.PI * 2;
   return {
-    palette: P.palette, skipped: regs.filter((r) => r.kind !== 'part' && r.kind !== 'face').length,
-    slotOf: (solid, face) => { let slot = 1; for (const r of regs) { if (r.kind === 'part' && partMatches(r.part, solid.part)) slot = r.slot; else if (r.kind === 'face' && face.tag === r.face && (!r.part || partMatches(r.part, solid.part))) slot = r.slot; } return slot; },
+    palette: P.palette, skipped: regs.filter((r) => r.kind !== 'part' && r.kind !== 'face' && !stepCuttable(d, r)).length,
+    slotOf: (solid, face) => {
+      let slot = 1;
+      for (const r of regs) {
+        let hit = false;
+        if (r.kind === 'part') hit = partMatches(r.part, solid.part);
+        else if (r.kind === 'face') hit = face.tag === r.face;
+        else if (face.at && stepCuttable(d, r)) {   // faces without a point were not cut: bands and stripes leave them alone
+          const [z, a] = face.at, flat = Number.isNaN(a);
+          hit = z >= (r.from ?? -1e9) && z <= (r.to ?? 1e9) && (!r.only || r.only === face.tag);   // the floor is tagged 'inner', as the mesh paint counts it
+          if (hit && r.kind === 'stripes') {
+            if (flat) hit = false;   // shortcut: the flat rim, base and floor are not cut into sectors, so stripes leave them alone; cut them if that is ever wanted
+            else { const u = (a / TAU) * Math.max(1, r.count ?? 1) + (r.phase ?? 0) / 360; hit = u - Math.floor(u) < (r.duty ?? 0.5); }
+          }
+        }
+        if (hit && r.part && r.kind !== 'part' && !partMatches(r.part, solid.part)) hit = false;
+        if (hit) slot = r.slot;
+      }
+      return slot;
+    },
   };
 }

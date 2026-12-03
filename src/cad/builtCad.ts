@@ -1,6 +1,6 @@
 // The Modeller's views and files for coasters, from the CAD kernel solids.
 import type { Design } from '../workbench/design';
-import { paintActive, stepPaint, triangleSlots, type PartRange } from '../workbench/paint';
+import { paintActive, stepCuts, stepPaint, triangleSlots, type PartRange } from '../workbench/paint';
 import type { BuiltMesh, ExportScope, ExportSolid } from '../workbench/meshbuild';
 import type { Kernel } from './kernel';
 type Shape = ReturnType<Kernel['makeBaseBox']>;
@@ -105,9 +105,11 @@ async function revolvedShapes(K: Kernel, d: Design): Promise<Shape[]> {
 }
 /** STEP of a vase-family piece from the solids already built for the view: nothing is fitted or built a second time. */
 export async function cadRevolvedStepBytes(K: Kernel, d: Design, base: string): Promise<Uint8Array> {
+  const sp = stepPaint(d);
+  if (sp && stepCuts(d)) { progress('Fitting surfaces', 0); return writeStep(cadSolids(d, 'all', undefined, true), base, sp); }   // cut along bands and stripes for the file only: the view's cached solids stay uncut
   await revolvedShapes(K, d);
   const hit = revolvedCache.get(JSON.stringify({ ...d, name: '', paint: undefined }))!;
-  return writeStep(hit.solids, base, stepPaint(d));
+  return writeStep(hit.solids, base, sp);
 }
 export async function cadRevolvedMesh(K: Kernel, d: Design, q: TessQuality): Promise<BuiltMesh & { edges: Float32Array; cad: unknown }> {
   const shapes = await revolvedShapes(K, d);
