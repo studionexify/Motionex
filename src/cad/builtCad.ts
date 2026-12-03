@@ -1,6 +1,7 @@
 // The Modeller's views and files for coasters, from the CAD kernel solids.
 import type { Design } from '../workbench/design';
-import { paintActive, stepPaint, triangleSlots, type PartRange } from '../workbench/paint';
+import { stepPaint, type PartRange } from '../workbench/paint';
+import { refineForExport } from '../workbench/paintrefine';
 import type { BuiltMesh, ExportScope, ExportSolid } from '../workbench/meshbuild';
 import type { Kernel } from './kernel';
 type Shape = ReturnType<Kernel['makeBaseBox']>;
@@ -63,7 +64,8 @@ export function cadExportSolids(K: Kernel, d: Design, scope: ExportScope, detail
     const ranges: PartRange[] = p.name === 'case'
       ? [{ part: 'case-floor', from: 0, to: nFloor, ox: p.dx, oy: p.dy }, { part: 'case-wall', from: nFloor, to: nTri, ox: p.dx, oy: p.dy }]
       : [{ part: p.name, from: 0, to: nTri, ox: p.dx, oy: p.dy }];
-    return { name: p.name, part: p.name, soup, slots: paintActive(d) ? triangleSlots(d, soup, ranges) : undefined };
+    const pt = refineForExport(d, soup, ranges);
+    return { name: p.name, part: p.name, soup: pt.soup, slots: pt.slots };
   });
 }
 
@@ -133,7 +135,8 @@ export async function cadRevolvedExportSolids(K: Kernel, d: Design, detail: Expo
     const t = tessellate(s, 'export', detail), soup = new Float32Array(t.idx.length * 3), faceIds = new Uint32Array(t.idx.length / 3), base = faceBase; faceIdsInto(t, base, faceIds, 0); faceBase += t.faceStart.length - 1;
     for (let k = 0; k < t.idx.length; k++) { const v = t.idx[k] * 3; soup[k * 3] = t.pos[v]; soup[k * 3 + 1] = t.pos[v + 1]; soup[k * 3 + 2] = t.pos[v + 2]; }
     const part = i === 0 ? 'piece' : 'seat';
-    return { name: i === 0 ? (d.name || 'piece') : `${d.name || 'piece'}-seat`, part, soup, slots: paintActive(d) ? triangleSlots(d, soup, [{ part: 'piece', from: 0, to: soup.length / 9, ox: 0, oy: 0 }], faceIds) : undefined };
+    const pt = refineForExport(d, soup, [{ part: 'piece', from: 0, to: soup.length / 9, ox: 0, oy: 0 }], faceIds);
+    return { name: i === 0 ? (d.name || 'piece') : `${d.name || 'piece'}-seat`, part, soup: pt.soup, slots: pt.slots };
   });
 }
 export const isRevolved = (d: Design) => !(d.family === 'coaster' && !!d.coaster);

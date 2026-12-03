@@ -10,6 +10,7 @@ import { floorOf, makeInner, surfaceParts, type Design } from './design';
 import { isStandPart, seatOf } from './fitting';
 import { buildStand, standSoup } from './stand';
 import { paintActive, triangleSlots, type PartRange } from './paint';
+import { refineForExport } from './paintrefine';
 
 export type MeshQuality = 'quick' | 'view' | 'export';
 const SPEC: Record<MeshQuality, { relief: number; plainRow: number; minCols: number; maxVerts: number; snap: boolean; levels?: number[]; finest: number; perFeature: number; smooth?: boolean }> = {
@@ -240,17 +241,19 @@ export interface ExportSolid {
 export type ExportScope = 'all' | 'plate' | 'case';
 /** The piece split into its printable solids (a coaster set gives the case and every plate). */
 export function exportSolids(d: Design, scope: ExportScope = 'all', q: MeshQuality = 'export'): ExportSolid[] {
-  const paint = (soup: Float32Array, r: PartRange) => (paintActive(d) ? triangleSlots(d, soup, [{ ...r, from: 0, to: soup.length / 9 }]) : undefined);
+  const paint = (soup: Float32Array, r: PartRange) => refineForExport(d, soup, [{ ...r, from: 0, to: soup.length / 9 }]);
   if (d.family === 'coaster' && d.coaster) {
     const keep = (n: string) => scope === 'all' || (scope === 'case' ? n.startsWith('case') : n === 'plate-1');
     return coasterParts(d, q).filter((p) => keep(p.name)).map((p) => {
       const soup = new Float32Array(p.idx.length * 3);
       for (let k = 0; k < p.idx.length; k++) { const v = p.idx[k] * 3; soup[k * 3] = p.pos[v]; soup[k * 3 + 1] = p.pos[v + 1]; soup[k * 3 + 2] = p.pos[v + 2]; }
-      return { name: p.name, part: p.name, soup, slots: paint(soup, { part: p.name, from: 0, to: 0, ox: p.dx, oy: p.dy }) };
+      const pt = paint(soup, { part: p.name, from: 0, to: 0, ox: p.dx, oy: p.dy });
+      return { name: p.name, part: p.name, soup: pt.soup, slots: pt.slots };
     });
   }
   const stand = isStandPart(d), soup = buildMesh(d, q).position, part = stand ? 'stand' : 'piece';
-  return [{ name: stand ? 'stand' : (d.name || 'piece'), part, soup, slots: paint(soup, { part, from: 0, to: 0, ox: 0, oy: 0 }) }];
+  const pt = paint(soup, { part, from: 0, to: 0, ox: 0, oy: 0 });
+  return [{ name: stand ? 'stand' : (d.name || 'piece'), part, soup: pt.soup, slots: pt.slots }];
 }
 
 /** Slot of every triangle of a built (view) mesh; null when nothing is painted. */
