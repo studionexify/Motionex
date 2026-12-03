@@ -1323,7 +1323,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     }
     if (paintTool === 'height') {   // height range: one click colours a band of the piece around the clicked height
       const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
-      const H = S.design.family === 'coaster' && S.design.coaster ? S.design.coaster.thickness : S.design.height, z = hit.p[2], band = newRegion('band', S.design, brushSlot);
+      const H = S.design.family === 'coaster' ? Infinity : S.design.height, z = hit.p[2], band = newRegion('band', S.design, brushSlot);   // a coaster's case is taller than its plates, so the band is not cut off at the plate thickness
       band.from = Math.max(0, Math.round((z - heightRange / 2) * 10) / 10); band.to = Math.min(H, Math.round((z + heightRange / 2) * 10) / 10); P.regions.push(band);
       colourFmt(); changed(true); renderPanel(); return;
     }
