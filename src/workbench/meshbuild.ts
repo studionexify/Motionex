@@ -263,7 +263,8 @@ export function exportSolids(d: Design, scope: ExportScope = 'all', q: MeshQuali
   if (d.family === 'keychain' && d.keychain) {
     const { pos, idx } = keychainPart(d, q), soup = new Float32Array(idx.length * 3);
     for (let k = 0; k < idx.length; k++) soup.set(pos.subarray(idx[k] * 3, idx[k] * 3 + 3), k * 3);
-    return [{ name: d.name && d.name !== 'Untitled piece' ? d.name : 'keychain', part: 'keychain', soup, slots: paint(soup, { part: 'keychain', from: 0, to: 0, ox: 0, oy: 0 }) }];
+    const pt = paint(soup, { part: 'keychain', from: 0, to: 0, ox: 0, oy: 0 });
+    return [{ name: d.name && d.name !== 'Untitled piece' ? d.name : 'keychain', part: 'keychain', soup: pt.soup, slots: pt.slots }];
   }
   const stand = isStandPart(d), soup = buildMesh(d, q).position, part = stand ? 'stand' : 'piece';
   const pt = paint(soup, { part, from: 0, to: 0, ox: 0, oy: 0 });
