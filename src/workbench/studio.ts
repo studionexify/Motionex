@@ -11,7 +11,7 @@ import { fileToMap, fileToVector, textToMap, textToVector } from './relief-impor
 import { offers, sanitizeDesign, EXACT_PATTERNS } from '../cad/allowed';
 import { patternGeo } from './patterngeo';
 import { caseHeight, COASTER_SHAPES } from './coaster';
-import type { Backing, HolePos } from './keychain';
+import { keychainShape, keychainSize, keychainSpec, type ArtMode, type Backing, type HoleKind, type HolePos } from './keychain';
 import { DEFAULT_SLICE, nozzleLimits, unpackSegs, wallLines, motionSamples, newZone, PRINTERS, slice, type GenResult, type MotionZone, type SliceSettings } from './generator';
 import { StudioView, type ColorBy, type PathStyle } from './viewport';
 import { newRule, prepareRules, ruleWeight, rowsToRects, type Rule } from './rules';
@@ -337,6 +337,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
 
   const view = new StudioView(glHost);
+  const DIMS_KEY = 'motionex.dims.v1';
+  try { view.showDims = localStorage.getItem(DIMS_KEY) === '1'; } catch { /* blocked */ }
   view.meshWorker = opts.meshWorker ?? null;
   view.cadWasm = opts.cadWasm ?? null;
   const cadNote = h('div', { class: 'mxs-cadnote', hidden: '' });
@@ -718,7 +720,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   // Progressive disclosure: every section folds; only the essentials start open; your choice is remembered.
   const OPEN_KEY = 'motionex.open.v1';
   const openState: Record<string, boolean> = (() => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}'); } catch { return {}; } })();
-  const OPEN_DEFAULT = new Set(['Export', 'Layers', 'Artwork', 'Keychain', 'Palette', 'Colour regions', 'Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
+  const OPEN_DEFAULT = new Set(['Export', 'Layers', 'Artwork', 'Keychain', 'Plate', 'Border', 'Ring hole', 'Dimensions', 'Palette', 'Colour regions', 'Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
   const group = (title: string, ...kids: (HTMLElement | null)[]) => {
     const key = title.split(' · ')[0];
     const d = h('details', { class: 'mxs-group' }) as HTMLDetailsElement;
@@ -736,6 +738,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     return w;
   };
   const D = () => S.design;
+  /** Every tab: show or hide the overall dimensions (bounding box) in the 3D view. */
+  const dimsRow = () => row('Show dimensions', toggle(() => view.showDims, (v) => { view.setShowDims(v); try { localStorage.setItem(DIMS_KEY, v ? '1' : '0'); } catch { /* blocked */ } }), 'Overall width × depth × height of the model, drawn in the view.');
   let reliefQuery = '', reliefGroup = '', importText = '', importFont = 'Georgia, serif';
   const importOpts = { soften: 1, lineWidth: 0.012, fillClosed: false };
   const dChange = () => changed(true);
@@ -769,20 +773,51 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
 
   function keychainPanel() {
-    const k = D().keychain!, ch = () => dChange();
+    const k = D().keychain!, def = keychainSpec(k), ch = () => dChange(), re = () => { dChange(); renderPanel(); };
+    for (const key of Object.keys(def) as (keyof typeof def)[]) if (k[key] === undefined && key !== 'map') (k as unknown as Record<string, unknown>)[key] = def[key];   // older saved keychains
+    const setArtColour = () => { const r = D().paint?.regions.find((x) => x.id === 'art'); if (r) r.relief = k.mode === 'engraved' ? 'recessed' : 'raised'; };
     const fileIn = h('input', { type: 'file', accept: '.svg,.png,.jpg,.jpeg,.webp,image/*', hidden: true }) as HTMLInputElement, status = h('p', { class: 'mxs-hint mxs-live' });
-    fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { k.map = await fileToMap(f, importOpts); dChange(); renderPanel(); } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
+    fileIn.onchange = async () => { const f = fileIn.files?.[0]; if (!f) return; status.textContent = `Reading ${f.name}…`; try { k.map = await fileToMap(f, importOpts); k.source = 'image'; re(); } catch (e) { status.textContent = `Could not read ${f.name}: ${String((e as Error)?.message ?? e)}`; } };
+    // text keychains: the map is drawn on the page (canvas), never in the mesh worker
+    const useText = () => { if (k.text!.trim()) k.map = textToMap(k.text!, k.font!, importOpts); else k.map = undefined; ch(); };
     const up = h('button', { class: 'mxs-btn mxs-wide' }, icon('export'), 'Upload SVG or picture…'); up.onclick = () => fileIn.click();
-    right.append(group('Artwork', fileIn, k.map ? mapPreview(k.map) : null, up, status,
-      row('Invert', toggle(() => k.invert, (v) => (k.invert = v), ch)),
-      h('p', { class: 'mxs-hint' }, 'Dark parts are raised (use Invert for light ones). Logos and line art give the cleanest edges.')));
-    right.append(group('Keychain',
-      row('Width', num(() => k.width, (v) => (k.width = v), 20, 120, 1, 'mm', ch), 'Width of the artwork.'),
-      row('Base', num(() => k.base, (v) => (k.base = v), 1, 6, 0.2, 'mm', ch)),
-      row('Relief height', num(() => k.relief, (v) => (k.relief = v), 0, 4, 0.2, 'mm', ch)),
-      row('Backing', select<Backing>([['outline', 'Follow the outline'], ['rect', 'Rounded rectangle'], ['circle', 'Circle']], () => k.backing, (v) => (k.backing = v), ch), 'Pick a rectangle or circle for photos or artwork in several pieces.'),
-      row('Hole', num(() => k.hole, (v) => (k.hole = v), 2, 10, 0.5, 'mm', ch)),
-      row('Hole position', select<HolePos>([['tl', 'Top left'], ['top', 'Top'], ['tr', 'Top right']], () => k.holePos, (v) => (k.holePos = v), ch))));
+    const txt = h('input', { type: 'text', value: k.text ?? '', placeholder: 'Name or text', 'aria-label': 'Keychain text', maxlength: '40' }) as HTMLInputElement;
+    let tt = 0; txt.oninput = () => { k.text = txt.value; clearTimeout(tt); tt = window.setTimeout(useText, 250); };
+    const src = k.source === 'text';
+    if (src && !k.map && k.text) k.map = textToMap(k.text, k.font!, importOpts);
+    right.append(group('Artwork',
+      row('Make from', seg<'image' | 'text'>([['text', 'Text'], ['image', 'SVG / picture']], () => k.source!, (v) => { k.source = v; if (v === 'text') useText(); else { k.map = undefined; ch(); } renderPanel(); })),
+      src ? row('Text', txt) : null,
+      src ? row('Font', select<string>([['system-ui, sans-serif', 'Sans (Roboto)'], ['Georgia, serif', 'Serif (Lora)'], ['"Courier New", monospace', 'Mono'], ['"Brush Script MT", cursive', 'Script (Pacifico)'], ['Impact, sans-serif', 'Bold (Anton)']], () => k.font!, (v) => { k.font = v; useText(); })) : null,
+      !src ? fileIn : null, !src && k.map ? mapPreview(k.map) : null, !src ? up : null, status,
+      !src ? row('Invert', toggle(() => k.invert, (v) => (k.invert = v), ch)) : null,
+      row('Style', seg<ArtMode>([['raised', 'Raised'], ['engraved', 'Engraved'], ['cut', 'Cut through']], () => k.mode!, (v) => { k.mode = v; setArtColour(); re(); })),
+      k.mode === 'cut' ? h('p', { class: 'mxs-hint mxs-keep' }, 'Cut through: closed letter centres (O, A, R…) fall out. Use a stencil font or Raised / Engraved to keep them.') : null,
+      h('p', { class: 'mxs-hint' }, src ? 'Letters are drawn from the bundled fonts.' : 'Dark parts become the artwork (use Invert for light ones). Logos and line art give the cleanest edges.')));
+    const shapes: [Backing, string][] = [['outline', 'Outline'], ['rect', 'Rectangle'], ['capsule', 'Capsule'], ['circle', 'Circle'], ['oval', 'Oval'], ['hexagon', 'Hexagon'], ['star', 'Star'], ['heart', 'Heart']];
+    const gal = h('div', { class: 'mxs-chips mxs-chips-4' });
+    for (const [id, name] of shapes) { const b = h('button', { class: `mxs-chip${k.backing === id ? ' on' : ''}` }, h('span', {}, name)); b.onclick = () => { k.backing = id; re(); }; gal.append(b); }
+    const fixed = k.backing !== 'outline';
+    right.append(group('Plate · shape and size', gal,
+      row('Artwork width', num(() => k.width, (v) => (k.width = v), 10, 150, 0.5, 'mm', ch), 'Height follows the artwork’s proportions.'),
+      fixed ? row('Plate width', num(() => k.plateW!, (v) => (k.plateW = v), 0, 200, 0.5, 'mm', ch), '0 = artwork + margin.') : null,
+      fixed && k.backing !== 'circle' ? row('Plate height', num(() => k.plateH!, (v) => (k.plateH = v), 0, 200, 0.5, 'mm', ch), '0 = artwork + margin.') : null,
+      row('Margin', num(() => k.margin!, (v) => (k.margin = v), 0.5, 15, 0.5, 'mm', ch), 'Plate beyond the artwork when sized automatically.'),
+      k.backing === 'rect' ? row('Corner radius', num(() => k.corner!, (v) => (k.corner = v), 0, 30, 0.5, 'mm', ch)) : null,
+      row('Plate thickness', num(() => k.base, (v) => (k.base = v), 1, 8, 0.2, 'mm', ch)),
+      row(k.mode === 'engraved' ? 'Engrave depth' : 'Artwork height', num(() => k.relief, (v) => (k.relief = v), 0, 5, 0.2, 'mm', ch), k.mode === 'engraved' ? 'Kept at least 0.4 mm short of the plate thickness.' : undefined)));
+    right.append(group('Border',
+      row('Border width', num(() => k.border!, (v) => (k.border = v), 0, 6, 0.2, 'mm', () => { ch(); if ((k.border! > 0) !== !!right.querySelector('[data-bh]')) renderPanel(); }), '0 = no border. A raised rim round the plate (artwork colour when the style is Raised).'),
+      k.border! > 0 ? h('div', { 'data-bh': '1' }, row('Border height', num(() => k.borderH!, (v) => (k.borderH = v), 0.2, 4, 0.2, 'mm', ch))) : null));
+    right.append(group('Ring hole',
+      row('Position', select<HolePos>([['tl', 'Top left'], ['top', 'Top'], ['tr', 'Top right'], ['left', 'Left'], ['right', 'Right'], ['none', 'No hole']], () => k.holePos, (v) => (k.holePos = v), re)),
+      k.holePos !== 'none' ? row('Type', seg<HoleKind>([['tab', 'On a tab'], ['inside', 'Inside the plate']], () => k.holeKind!, (v) => { k.holeKind = v; re(); })) : null,
+      k.holePos !== 'none' ? row('Hole Ø', num(() => k.hole, (v) => (k.hole = v), 2, 12, 0.5, 'mm', ch)) : null,
+      k.holePos !== 'none' ? row('Ring wall', num(() => k.ring!, (v) => (k.ring = v), 1.2, 6, 0.1, 'mm', ch), 'Material round the hole: 2 mm or more for a split ring.') : null));
+    const z = keychainSize(k), hole = keychainShape(k).hole;
+    right.append(group('Dimensions',
+      row('Overall W × H × T', h('b', {}, `${z.w.toFixed(1)} × ${z.h.toFixed(1)} × ${z.t.toFixed(1)} mm`)),
+      hole ? row('Hole centre', h('b', {}, `Ø${hole.d} at ${hole.x.toFixed(1)}, ${hole.y.toFixed(1)} mm`), 'From the artwork centre.') : null));
   }
 
   /** Lamp fitting: how the lamp holder mounts, the bulb that must fit, and the stand of a table shade. */
@@ -835,6 +870,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
 
   function designPanel() {
     right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', M ? 'Colours' : 'Appearance'], ...(M ? [['layers', 'Layers'] as ['layers', string]] : [])], () => S.designTab, (v) => { S.designTab = v; renderPanel(); renderTools(); }));
+    right.append(dimsRow());
     if (S.designTab === 'shape' && D().family === 'coaster' && D().coaster) { coasterShapePanel(); return; }
     if (S.designTab !== 'look' && D().family === 'keychain' && D().keychain) { keychainPanel(); return; }   // keychains: the artwork is the relief
     if (S.designTab === 'shape') {
@@ -1165,6 +1201,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
   function motionPanel() {
     right.append(seg([['body', 'Select & apply'], ['layers', 'By layer']], () => S.motionTab, (v) => { S.motionTab = v; renderAll(); }));
+    right.append(dimsRow());
     if (S.motionTab === 'body') { bodyPanel(); return; }
     const H = S.design.height;
     const list = h('div', { class: 'mxs-zones' });
@@ -1566,6 +1603,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
   function slicePanel() {
     const s = S.slice, sc = () => changed(false);
+    right.append(dimsRow());
     const pname = S.printer ? (S.printer.kind === 'device' ? host?.printers().find((p) => p.id === S.printer!.id)?.name : PRINTERS.find((p) => p.id === S.printer!.id)?.name) ?? '—' : '—';
     const bed = bedOfPrinter();
     const sliceB = h('button', { class: 'mxs-btn mxs-accent mxs-wide' }, icon('slice'), result && !stale ? 'Slice again' : 'Slice');
@@ -1786,7 +1824,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       statusModel.innerHTML = '';
       const d = S.design, e = estimate(d, S.slice.lineWidth, S.slice.layerHeight, S.slice.speed), sz = partSize(d);
       const w = isStandPart(d) ? [] : fittingWarnings(d);
-      const dims = d.family === 'coaster' && d.coaster ? `${d.coaster.diameter} × ${d.coaster.diameter} × ${d.coaster.thickness} mm plate` : `${sz.diameter.toFixed(0)} Ø × ${sz.height.toFixed(0)} mm`;
+      const kz = d.family === 'keychain' && d.keychain ? keychainSize(d.keychain) : null;
+      const dims = kz ? `${kz.w.toFixed(1)} × ${kz.h.toFixed(1)} × ${kz.t.toFixed(1)} mm` : d.family === 'coaster' && d.coaster ? `${d.coaster.diameter} × ${d.coaster.diameter} × ${d.coaster.thickness} mm plate` : `${sz.diameter.toFixed(0)} Ø × ${sz.height.toFixed(0)} mm`;
       addKids(statusModel, ...([['Size', dims], ['Material', `≈ ${e.grams.toFixed(0)} g`]] as [string, string][]).map(([k, v]) => h('span', { class: 'mxs-st-pill' }, h('small', {}, k), h('b', {}, v))), ...w.map((t) => h('span', { class: 'mxs-st-w' }, t)));
       return;
     }

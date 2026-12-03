@@ -15,6 +15,7 @@ import { writeStep } from '../io/step';
 import { cadSolids } from './cadbuild';
 import { ghosts, isStandPart } from './fitting';
 import { partSize } from './stand';
+import { keychainSize } from './keychain';
 import type { GenResult } from './generator';
 import { DEFECT, type PrintSim } from './physics';
 
@@ -222,7 +223,7 @@ export class StudioView {
     this.baseColor.set(color);
     const firstFrame = this.gridSize === 0;
     if (d.family === 'coaster' && d.coaster) { const c = d.coaster, R = c.diameter / 2 + c.gap + c.wall; this.height = Math.max(20, c.floor + c.count * c.thickness + 1.5); this.gridSize = 4 * R + 20; this.centerX = c.caseOn ? (R + c.diameter / 2 + 12) / 2 : 0; }
-    else if (d.family === 'keychain' && d.keychain) { this.height = Math.max(10, d.keychain.base + d.keychain.relief); this.gridSize = d.keychain.width * 1.6 + 20; this.centerX = 0; }
+    else if (d.family === 'keychain' && d.keychain) { const z = keychainSize(d.keychain); this.height = Math.max(10, z.t); this.gridSize = Math.max(z.w, z.h) * 1.3 + 20; this.centerX = 0; }
     else { const size = partSize(d); this.height = size.height; this.gridSize = size.diameter; this.centerX = 0; }
     this.buildGrid();
     this.buildGhosts(d);
@@ -419,6 +420,34 @@ export class StudioView {
       this.scene.add(this.mesh);
     }
   }
+  /** Overall dimensions: width, depth and height of the model's bounding box, drawn as dimension lines with labels. */
+  showDims = false;
+  private dims: THREE.Group | null = null;
+  setShowDims(on: boolean) { this.showDims = on; this.updateDims(); this.draw(); }
+  private updateDims() {
+    if (this.dims) { this.scene.remove(this.dims); this.dims.traverse((o) => { const x = o as THREE.Mesh; x.geometry?.dispose(); const mt = x.material as THREE.SpriteMaterial | undefined; mt?.map?.dispose(); mt?.dispose(); }); this.dims = null; }
+    if (!this.showDims || !this.mesh || !this.showModel) return;
+    const b = new THREE.Box3().setFromObject(this.mesh); if (b.isEmpty()) return;
+    const { min: lo, max: hi } = b, sz = b.getSize(new THREE.Vector3()), off = Math.max(3, sz.length() * 0.08), tick = off * 0.35, g = new THREE.Group();
+    const P: number[] = [], seg = (a: number[], c: number[]) => P.push(...a, ...c);
+    const label = (txt: string, at: number[]) => {
+      const c = document.createElement('canvas'), x = c.getContext('2d')!, fs = 44; x.font = `600 ${fs}px system-ui, sans-serif`;
+      c.width = Math.ceil(x.measureText(txt).width) + 24; c.height = fs + 16;
+      x.font = `600 ${fs}px system-ui, sans-serif`; x.fillStyle = 'rgba(20,22,26,0.82)'; x.beginPath(); x.roundRect(0, 0, c.width, c.height, 10); x.fill();
+      x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(txt, 12, c.height / 2 + 2);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+      const hgt = off * 0.55; sp.scale.set((hgt * c.width) / c.height, hgt, 1); sp.position.set(at[0], at[1], at[2]); sp.renderOrder = 11; sp.raycast = () => {}; g.add(sp);
+    };
+    const mm = (v: number) => `${v.toFixed(1)} mm`, fy = lo.y - off, rx = hi.x + off;
+    // width along the front edge, depth along the right side, height up the front-right corner
+    seg([lo.x, lo.y, lo.z], [lo.x, fy - tick, lo.z]); seg([hi.x, lo.y, lo.z], [hi.x, fy - tick, lo.z]); seg([lo.x, fy, lo.z], [hi.x, fy, lo.z]);
+    seg([hi.x, lo.y, lo.z], [rx + tick, lo.y, lo.z]); seg([hi.x, hi.y, lo.z], [rx + tick, hi.y, lo.z]); seg([rx, lo.y, lo.z], [rx, hi.y, lo.z]);
+    seg([hi.x, fy, hi.z], [rx + tick, fy, hi.z]); seg([rx, fy, lo.z], [rx, fy, hi.z]); seg([rx - tick, fy, lo.z], [rx + tick, fy, lo.z]);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    const ln = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xff4d0a, depthTest: false })); ln.renderOrder = 10; ln.raycast = () => {}; g.add(ln);
+    label(mm(sz.x), [(lo.x + hi.x) / 2, fy - off * 0.5, lo.z]); label(mm(sz.y), [rx + off * 0.6, (lo.y + hi.y) / 2, lo.z]); label(mm(sz.z), [rx + off * 0.6, fy, (lo.z + hi.z) / 2]);
+    this.dims = g; this.scene.add(g);
+  }
   private applyMesh(m: BuiltMesh) {
     this.raw = m;
     this.setGeometry(m);
@@ -431,6 +460,7 @@ export class StudioView {
     }
     this.mesh!.visible = this.showModel; this.meshFamily = this.design ? `${this.design.family}|${this.design.part ?? ''}` : '';
     this.paintMesh();
+    this.updateDims();
     this.draw();
   }
   /** Every triangle takes the colour of its palette slot (Layers: Solo greys the rest, a hidden colour shows as the body). */
@@ -751,6 +781,7 @@ export class StudioView {
     if (this.ghost) this.ghost.visible = model && !toolpath;
     if (this.lines) this.lines.visible = toolpath;
     if (this.beads) this.beads.visible = toolpath;
+    this.updateDims();
     this.draw();
   }
   snapshot(): string { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png'); }

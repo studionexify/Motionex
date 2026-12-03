@@ -23,7 +23,7 @@ export interface Relief {
   edge?: number;
 }
 import { coasterEstimate, defaultCoaster, type CoasterSet } from './coaster';
-import { defaultKeychain, type KeychainSpec } from './keychain';
+import { defaultKeychain, keychainSize, type KeychainSpec } from './keychain';
 import { bevelH, geoSd, mapGeo, patternGeo, type Geo } from './patterngeo';
 import { PATTERNS, patternById, sampleMapCubic, sampleMapVector, setEdge, setMinLine, type HeightMap } from './reliefs';
 import { defaultFitting, fitOpening, seatOf, type Fitting } from './fitting';
@@ -340,7 +340,7 @@ export function estimate(d: Design, lineWidth = 0.5, layer = 0.24, speed = 40) {
     const e = coasterEstimate(d.coaster), c = d.coaster, span = c.caseOn ? 2 * (c.diameter / 2 + c.gap + c.wall) : c.diameter;
     return { maxDiameter: span, seconds: e.seconds, grams: e.grams, meters: e.grams / 1.24 / 2.4, warnings: [] as string[] };
   }
-  if (d.family === 'keychain' && d.keychain) { const k = d.keychain, vol = k.width * k.width * 0.6 * (k.base + k.relief * 0.4) * 0.6; return { maxDiameter: k.width, seconds: vol / 9, grams: (vol / 1000) * 1.24, meters: vol / 1000 / 2.4, warnings: [] as string[] }; }
+  if (d.family === 'keychain' && d.keychain) { const z = keychainSize(d.keychain), vol = z.w * z.h * 0.75 * (d.keychain.base + (z.t - d.keychain.base) * 0.4); return { maxDiameter: Math.max(z.w, z.h), seconds: vol / 9, grams: (vol / 1000) * 1.24, meters: vol / 1000 / 2.4, warnings: [] as string[] }; }
   if (d.part === 'stand') { const e = standEstimate(d, lineWidth, layer, speed); if (e) return e; }
   const surf = makeSurface(d);
   let area = 0, maxR = 0, minR = Infinity;
