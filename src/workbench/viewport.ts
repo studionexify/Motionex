@@ -481,6 +481,19 @@ export class StudioView {
     return { p: [hit.point.x - ox, hit.point.y - oy, hit.point.z], n: [nx, ny, nz], part: r?.part ?? (this.design && isStandPart(this.design) ? 'stand' : 'piece'), ox, oy, tri: t };
   }
   /** Id of the B-rep face a triangle of the exact (CAD) model belongs to, or null while only the quick preview is showing. */
+  /** The exact model's face under a point (part-local x,y + offset, z) facing the given way: the nearest triangle whose normal agrees. Null until the exact model is showing. */
+  faceIdNear(p: [number, number, number], n: [number, number, number], ox = 0, oy = 0): number | null {
+    const m = this.built, P = m?.position, F = m?.faceIds; if (!P || !F) return null;
+    let best = -1, bd = Infinity; const x0 = p[0] + ox, y0 = p[1] + oy;
+    for (let t = 0; t < F.length; t++) {
+      const k = t * 9, ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
+      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
+      if ((nx * n[0] + ny * n[1] + nz * n[2]) / l < 0.5) continue;
+      const dx = (P[k] + P[k + 3] + P[k + 6]) / 3 - x0, dy = (P[k + 1] + P[k + 4] + P[k + 7]) / 3 - y0, dz = (P[k + 2] + P[k + 5] + P[k + 8]) / 3 - p[2], d = dx * dx + dy * dy + dz * dz;
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best < 0 ? null : F[best];
+  }
   faceIdOf(tri: number): number | null { return this.built?.faceIds?.[tri] ?? null; }
   /** Show a brush dab straight away: the triangles within r mm of the point that face the same way take the colour. */
   dab(hit: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number; tri?: number }, r: number, colour: string, sphere = false, dir?: 'col' | 'ring') {

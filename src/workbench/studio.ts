@@ -387,7 +387,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   actualB.onclick = () => { if (view.actualOn()) view.showPreview(); else if (!view.showActual()) toast('The exact model is not available in this browser.'); };
   view.onActual = (on) => { actualB.classList.toggle('on', on); actualB.setAttribute('aria-pressed', String(on)); if (!on) actualB.classList.remove('busy'); };
   const prevCadStatus = view.onCadStatus!;
-  view.onCadStatus = (st, info) => { prevCadStatus(st, info); actualB.classList.toggle('busy', st === 'building' && view.actualOn()); if ((st === 'unsupported' || st === 'failed') && M) toast(`No exact model: ${info ?? 'this design cannot be built yet'}`); };
+  view.onCadStatus = (st, info) => { prevCadStatus(st, info); if (st === 'ready' && pendingCad) { const pc = pendingCad; pendingCad = null; const id = view.faceIdNear(pc.p, pc.n, pc.ox, pc.oy); if (id !== null) applyCadFace(id); } else if (st !== 'building' && st !== 'ready') pendingCad = null; actualB.classList.toggle('busy', st === 'building' && view.actualOn()); if ((st === 'unsupported' || st === 'failed') && M) toast(`No exact model: ${info ?? 'this design cannot be built yet'}`); };
   const estCard = h('div', { class: 'mxs-est' });
   const viewBar = h('div', { class: 'mxs-viewbar' });
   const layerBar = h('div', { class: 'mxs-layerbar' });
@@ -981,6 +981,15 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     right.append(group('Layers', list, h('p', { class: 'mxs-hint mxs-keep' }, 'One layer per colour. Pick a layer, then paint on the model: the paint goes onto that layer. Solo isolates it; the eraser puts the body colour back. Hide and Solo are only a view: exports always carry every layer.')));
   }
   /** Modeller: colours painted by region, exported as filaments (Bambu Studio style). */
+  let pendingCad: { p: [number, number, number]; n: [number, number, number]; ox: number; oy: number } | null = null;
+  /** Colour (or, on a second click, uncolour) one B-rep face with the active colour. */
+  function applyCadFace(id: number) {
+    const P = D().paint ?? (D().paint = defaultPaint()); let fr = P.regions[P.regions.length - 1];
+    if (fr && fr.kind === 'cadface' && fr.faces!.includes(id)) fr.faces = fr.faces!.filter((x) => x !== id);   // a second click on a face takes it back
+    else { if (!fr || fr.kind !== 'cadface' || fr.slot !== brushSlot || !fr.on) { fr = { ...newRegion('cadface', S.design, brushSlot) }; P.regions.push(fr); } fr.faces!.push(id); }
+    P.regions = P.regions.filter((x) => x.kind !== 'cadface' || x.faces!.length);
+    colourFmt(); changed(true); renderPanel();
+  }
   function paintPanel() {
     const d = D(); let P = d.paint;
     if (!P) { P = d.paint = defaultPaint(); P.palette[0] = S.color; }
@@ -1351,12 +1360,9 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     }
     if (paintTool === 'face') {   // CAD face: a whole B-rep face, the same one in the view and in every export (vase family; the exact model must be showing)
       const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
-      const id = view.faceIdOf(hit.tri); if (id === null) { if (!view.actualOn()) view.showActual(); toast('Building the exact model: click the face again when it appears. (CAD faces: vase, pendant, shade, bowl.)'); return; }
-      let fr = P.regions[P.regions.length - 1];
-      if (fr && fr.kind === 'cadface' && fr.faces!.includes(id)) fr.faces = fr.faces!.filter((x) => x !== id);   // a second click on a face takes it back
-      else { if (!fr || fr.kind !== 'cadface' || fr.slot !== brushSlot || !fr.on) { fr = { ...newRegion('cadface', S.design, brushSlot) }; P.regions.push(fr); } fr.faces!.push(id); }
-      P.regions = P.regions.filter((x) => x.kind !== 'cadface' || x.faces!.length);
-      colourFmt(); changed(true); renderPanel(); return;
+      const id = view.faceIdOf(hit.tri);
+      if (id === null) { pendingCad = { p: hit.p, n: hit.n, ox: hit.ox, oy: hit.oy }; if (!view.actualOn()) view.showActual(); toast('Building the exact model: the face is coloured as soon as it appears. (CAD faces: vase, pendant, shade, bowl.)'); return; }
+      applyCadFace(id); return;
     }
     if (paintTool === 'height') {   // height range: one click colours a band of the piece around the clicked height
       const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
