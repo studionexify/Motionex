@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { SlicerCamera, viewCube } from './camera';
 import { makeSurface, type Design } from './design';
-import { arcDist } from './paint';
+import { arcDist, ringHit } from './paint';
 import { buildMesh, exportSolids, meshSlots, meshToStl, type BuiltMesh, type ExportScope } from './meshbuild';
 import type { ExportDetail } from '../cad/coasterMesh';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
@@ -426,6 +426,9 @@ export class StudioView {
     this.draw();
   }
   /** Colour the mesh: base colour, mixed with rule colours where a rule applies. */
+  private layerView: { solo: number; hidden: number[] } | null = null;
+  /** View only: Solo greys every colour but one; hidden colours show as the body colour. */
+  setLayerView(v: { solo: number; hidden: number[] } | null) { this.layerView = v; this.paintMesh(); this.draw(); }
   setHighlight(fn: ((z: number, a: number, r: number) => [number, number, number] | null) | null) { this.highlight = fn; this.paintMesh(); this.draw(); }
   private paintMesh() {
     const m = this.built;
@@ -435,7 +438,8 @@ export class StudioView {
     // painted colours (Modeller): every triangle takes the colour of its palette slot
     const slots = !fn ? meshSlots(this.design, m) : null;
     if (slots && this.design.paint) {
-      const pc = this.design.paint.palette.map((h) => new THREE.Color(h));
+      const lv = this.layerView, pal = this.design.paint.palette;
+      const pc = pal.map((h, i) => new THREE.Color(lv && lv.solo && lv.solo !== i + 1 ? '#8a8a8a' : lv?.hidden.includes(i + 1) ? pal[0] : h));
       for (let t = 0; t < slots.length; t++) { const col3 = pc[slots[t] - 1] ?? pc[0]; for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col3.r; c[o + 1] = col3.g; c[o + 2] = col3.b; } }
       col.needsUpdate = true; return;
     }
@@ -491,13 +495,12 @@ export class StudioView {
     const col = new THREE.Color(colour), attr = mesh.geometry.getAttribute('color') as THREE.BufferAttribute, c = attr.array as Float32Array;
     const wx0 = hit.p[0] + hit.ox, wy0 = hit.p[1] + hit.oy, wz0 = hit.p[2], reach = Math.ceil(r / C), rr = r * r;
     if (dir) {   // vertical stripe / horizontal band: scan every triangle (cheap at preview resolution)
-      const nr0 = (hit.n[0] * hit.p[0] + hit.n[1] * hit.p[1]) / (Math.hypot(hit.p[0], hit.p[1]) || 1);
       for (let t = 0; t < P.length / 9; t++) {
         const k = t * 9, cx = (P[k] + P[k + 3] + P[k + 6]) / 3, cy = (P[k + 1] + P[k + 4] + P[k + 7]) / 3, cz = (P[k + 2] + P[k + 5] + P[k + 8]) / 3;
         const ux = P[k + 3] - P[k], uy = P[k + 4] - P[k + 1], uz = P[k + 5] - P[k + 2], wx = P[k + 6] - P[k], wy = P[k + 7] - P[k + 1], wz = P[k + 8] - P[k + 2];
         const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz) || 1;
         if (dir === 'col') { if (arcDist(cx - hit.ox, cy - hit.oy, hit.p[0], hit.p[1]) > r || (nx * hit.n[0] + ny * hit.n[1] + nz * hit.n[2]) / l < 0.3) continue; }
-        else { const px = cx - hit.ox, py = cy - hit.oy, nr = (nx * px + ny * py) / l / (Math.hypot(px, py) || 1); if (Math.abs(cz - wz0) > r || Math.abs(nr) < 0.15 || nr * nr0 <= 0) continue; }
+        else if (!ringHit(hit.p[0], hit.p[1], hit.p[2], hit.n[0], hit.n[1], hit.n[2], cx - hit.ox, cy - hit.oy, cz, nx / l, ny / l, nz / l, r)) continue;
         for (let v = 0; v < 3; v++) { const o = (t * 3 + v) * 3; c[o] = col.r; c[o + 1] = col.g; c[o + 2] = col.b; }
       }
       attr.needsUpdate = true; this.draw(); return;

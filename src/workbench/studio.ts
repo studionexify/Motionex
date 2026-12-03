@@ -68,7 +68,7 @@ interface Saved { id: string; name: string; design: Design; zones: MotionZone[];
 type Tool = 'orbit' | 'line' | 'segment' | 'brush' | 'box' | 'lasso' | 'band';
 interface State {
   step: 'design' | 'motion' | 'slice';
-  designTab: 'shape' | 'relief' | 'look';
+  designTab: 'shape' | 'relief' | 'look' | 'layers';
   design: Design; zones: MotionZone[]; activeZone: string | null; slice: SliceSettings;
   motionTab: 'body' | 'layers'; rules: Rule[]; activeRule: string | null; tool: Tool; brushR: number; erase: boolean;
   physics: Physics; pathStyle: PathStyle; colorBy: ColorBy; libOpen: Record<string, boolean>;
@@ -716,7 +716,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   // Progressive disclosure: every section folds; only the essentials start open; your choice is remembered.
   const OPEN_KEY = 'motionex.open.v1';
   const openState: Record<string, boolean> = (() => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}'); } catch { return {}; } })();
-  const OPEN_DEFAULT = new Set(['Export', 'Palette', 'Colour regions', 'Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
+  const OPEN_DEFAULT = new Set(['Export', 'Layers', 'Palette', 'Colour regions', 'Coaster shape', 'Plates', 'Case', 'Piece profile', 'Lamp fitting', 'Relief / surface', 'Edit', 'Rules', 'Selected rule', 'Change there', 'Motion zones (layer by layer)', 'Zone', 'Output', 'Printer', 'Render']);
   const group = (title: string, ...kids: (HTMLElement | null)[]) => {
     const key = title.split(' · ')[0];
     const d = h('details', { class: 'mxs-group' }) as HTMLDetailsElement;
@@ -815,7 +815,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
 
   function designPanel() {
-    right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', M ? 'Colours' : 'Appearance']], () => S.designTab, (v) => { S.designTab = v; renderPanel(); renderTools(); }));
+    right.append(seg([['shape', 'Shape'], ['relief', 'Relief'], ['look', M ? 'Colours' : 'Appearance'], ...(M ? [['layers', 'Layers'] as ['layers', string]] : [])], () => S.designTab, (v) => { S.designTab = v; renderPanel(); renderTools(); }));
     if (S.designTab === 'shape' && D().family === 'coaster' && D().coaster) { coasterShapePanel(); return; }
     if (S.designTab === 'shape') {
       const editor = profileEditor();
@@ -935,6 +935,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         M ? null : row('Fill closed DXF shapes', toggle(() => importOpts.fillClosed, (v) => (importOpts.fillClosed = v))),
         status,
         h('p', { class: 'mxs-hint' }, 'Dark parts are raised (use Invert to carve them). Photos work best with strong contrast; logos and line art give crisp reliefs. Settings above apply to the next import.')));
+    } else if (M && S.designTab === 'layers') {
+      layersPanel();
     } else if (M) {
       paintPanel();
     } else {
@@ -944,6 +946,39 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       for (const col of ['#ece6dc', '#f7f7f4', '#d8b48a', '#c96f4a', '#8aa58f', '#6b7fa8', '#2e3138', '#e7c9cf']) { const b = h('button', { class: 'mxs-sw', style: `background:${col}`, 'aria-label': col }); b.onclick = () => { S.color = col; c.value = col; persist(); view.setDesign(S.design, S.color); }; sw.append(b); }
       right.append(group('Render', row('Colour', c), sw));
     }
+  }
+  /** Modeller: one layer per colour, like an image editor. Eye and Solo only change what is shown; Merge, Clear and Delete change the painting. */
+  const layerView = { solo: 0, hidden: new Set<number>() };
+  function layersPanel() {
+    const d = D(), P = d.paint ?? (d.paint = defaultPaint());
+    const show = () => view.setLayerView(layerView.solo || layerView.hidden.size ? { solo: layerView.solo, hidden: [...layerView.hidden] } : null);
+    const redo = () => { if (paintActive(d)) colourFmt(); changed(true); renderPanel(); renderTools(); };
+    const list = h('div', { class: 'mxs-regions' });
+    P.palette.forEach((c, i) => {
+      const slot = i + 1, n = P.regions.filter((r) => r.slot === slot).length, active = brushSlot === slot;
+      const name = h('input', { type: 'text', value: P.names?.[i] ?? (i === 0 ? 'Body' : `Colour ${slot}`), 'aria-label': `Layer ${slot} name`, maxlength: '24' }) as HTMLInputElement;
+      name.onchange = () => { (P.names ??= [])[i] = name.value; persist(); };
+      const eye = ibtn('eye', layerView.hidden.has(slot) ? 'Show layer' : 'Hide layer', () => { if (layerView.hidden.has(slot)) layerView.hidden.delete(slot); else layerView.hidden.add(slot); show(); renderPanel(); });
+      const solo = h('button', { class: `mxs-btn mxs-sm${layerView.solo === slot ? ' mxs-accent' : ''}`, title: 'Solo: show only this colour, everything else greyed', 'aria-pressed': String(layerView.solo === slot) }, 'Solo');
+      solo.onclick = () => { layerView.solo = layerView.solo === slot ? 0 : slot; show(); renderPanel(); };
+      const pick = h('button', { class: `mxs-btn mxs-sm${active ? ' mxs-accent' : ''}`, title: 'Paint with this layer: the brush, fill and eraser tools use it' }, active ? 'Painting' : 'Paint');
+      pick.onclick = () => { brushSlot = slot; renderPanel(); renderTools(); };
+      const merge = P.palette.length > 1 ? h('select', { title: 'Merge this layer into another: its regions take that colour and this layer goes', 'aria-label': 'Merge into' }, h('option', { value: '' }, 'Merge into…'), ...P.palette.map((_, j) => (j === i ? null : h('option', { value: String(j + 1) }, P.names?.[j] ?? (j === 0 ? 'Body' : `Colour ${j + 1}`))))) as HTMLSelectElement : null;
+      if (merge) merge.onchange = () => { const to = +merge.value; if (!to) return; for (const r of P.regions) { if (r.slot === slot) r.slot = to; } removeLayer(slot, to); };
+      const clear = i > 0 ? h('button', { class: 'mxs-btn mxs-sm', title: 'Erase everything painted with this colour (the colour stays)' }, 'Clear') : null;
+      if (clear) clear.onclick = () => { P.regions = P.regions.filter((r) => r.slot !== slot); redo(); };
+      const del = i > 0 ? ibtn('trash', 'Delete layer: what it painted goes back to the body colour', () => removeLayer(slot, 1)) : null;
+      list.append(h('div', { class: `mxs-region${layerView.hidden.has(slot) ? ' off' : ''}` }, h('div', { class: 'mxs-region-h' }, h('span', { class: 'mxs-slot', style: `background:${c}` }), name, h('span', { class: 'mxs-grow' }), eye, del),
+        h('div', { class: 'mxs-btnrow mxs-wrap' }, pick, solo, clear, merge), h('p', { class: 'mxs-hint mxs-keep' }, i === 0 ? 'The body: shows wherever nothing else is painted.' : `${n} region${n === 1 ? '' : 's'} paint this colour.`)));
+    });
+    const removeLayer = (slot: number, to: number) => {
+      P.palette.splice(slot - 1, 1); P.names?.splice(slot - 1, 1);
+      const map = (s: number) => (s === slot ? to : s > slot ? s - 1 : s), fix = (s: number) => (s === slot ? Math.max(1, to > slot ? to - 1 : to) : s > slot ? s - 1 : s);
+      for (const r of P.regions) r.slot = fix(r.slot);
+      layerView.hidden = new Set([...layerView.hidden].filter((s) => s !== slot).map(map)); layerView.solo = layerView.solo === slot ? 0 : layerView.solo > slot ? layerView.solo - 1 : layerView.solo;
+      brushSlot = Math.min(brushSlot > slot ? brushSlot - 1 : brushSlot, P.palette.length) || 1; show(); redo();
+    };
+    right.append(group('Layers', list, h('p', { class: 'mxs-hint mxs-keep' }, 'One layer per colour. Pick a layer, then paint on the model: the paint goes onto that layer. Solo isolates it; the eraser puts the body colour back. Hide and Solo are only a view: exports always carry every layer.')));
   }
   /** Modeller: colours painted by region, exported as filaments (Bambu Studio style). */
   function paintPanel() {
@@ -992,7 +1027,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const parts: [string, string][] = d.family === 'coaster' && d.coaster ? [['plates', 'All plates'], ...(d.coaster.caseOn ? [['case', 'Case'] as [string, string]] : []), ...Array.from({ length: d.coaster.count }, (_, k) => [`plate-${k + 1}`, `Plate ${k + 1}`] as [string, string])] : [];
     const FACES: [PaintFace, string][] = [['outer', 'Outside wall'], ['inner', 'Inside wall'], ['top', 'Top / rim'], ['bottom', 'Bottom / base']];
     const list = h('div', { class: 'mxs-regions' });
-    const TITLE: Record<PaintKind, string> = { band: 'Layers', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part', brush: 'Brush', fill: 'Fill', cadface: 'CAD face' };
+    const TITLE: Record<PaintKind, string> = { band: 'Height band', stripes: 'Stripes', face: 'Face', relief: 'Relief', part: 'Part', brush: 'Brush', fill: 'Fill', cadface: 'CAD face' };
     const unit = d.family === 'coaster' && d.coaster ? d.coaster.thickness : d.height;
     P.regions.forEach((r: PaintRegion, i: number) => {
       const on = toggle(() => r.on, (v) => (r.on = v), ch);
@@ -1017,7 +1052,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     });
     const addBtn = (kind: PaintKind, label: string, tip: string) => { const b = h('button', { class: 'mxs-btn mxs-sm', title: tip }, icon('plus', 12), label); b.onclick = () => { if (P.palette.length < 2) P.palette.push(DEFAULT_PALETTE[1]); P.regions.push(newRegion(kind, d, 2 + (P.regions.length % (P.palette.length - 1)))); redo(); }; return b; };
     const brushBtn = h('button', { class: `mxs-btn mxs-sm${S.tool === 'brush' ? ' mxs-accent' : ''}`, title: 'Paint by hand on the model' }, icon('brush', 12), 'Brush'); brushBtn.onclick = () => { S.tool = S.tool === 'brush' ? 'orbit' : 'brush'; if (P.palette.length < 2) { P.palette.push(DEFAULT_PALETTE[1]); changed(true); } renderTools(); renderPanel(); };
-    const kinds = h('div', { class: 'mxs-btnrow mxs-wrap' }, brushBtn, addBtn('band', 'Layers', 'Colour a band of heights'), addBtn('stripes', 'Stripes', 'Vertical stripes round the piece'), addBtn('face', 'Face', 'Outside, inside, top or bottom'), ...(d.family !== 'shade' || !isStandPart(d) ? [addBtn('relief', 'Relief', 'Colour the raised or carved pattern')] : []), ...(parts.length ? [addBtn('part', 'Part', 'Colour a whole plate or the case')] : []));
+    const kinds = h('div', { class: 'mxs-btnrow mxs-wrap' }, brushBtn, addBtn('band', 'Height band', 'Colour a band of heights'), addBtn('stripes', 'Stripes', 'Vertical stripes round the piece'), addBtn('face', 'Face', 'Outside, inside, top or bottom'), ...(d.family !== 'shade' || !isStandPart(d) ? [addBtn('relief', 'Relief', 'Colour the raised or carved pattern')] : []), ...(parts.length ? [addBtn('part', 'Part', 'Colour a whole plate or the case')] : []));
     const clear = h('button', { class: 'mxs-btn mxs-sm' }, 'Clear colours'); clear.onclick = () => { P.regions = []; redo(); };
     right.append(group('Colour regions', P.regions.length ? list : h('p', { class: 'mxs-hint mxs-keep' }, 'Nothing painted yet. Add a region: later ones paint over earlier ones.'), kinds, P.regions.length ? h('div', { class: 'mxs-btnrow' }, clear) : null,
       h('p', { class: 'mxs-hint mxs-keep' }, `Heights are in mm from the bottom of the ${d.family === 'coaster' ? 'plate' : 'piece'}. Painting follows the real surface, so stripes, relief and layers stay exact at any detail.`)));
@@ -1196,7 +1231,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const colourFmt = () => { if (!COLOUR_FMTS.includes(S.fmt)) S.fmt = '3mf'; };   // painting moves the export to a format that keeps colours, unless one already does
   function renderTools() {
     if (M) {
-      const show = S.rail === 'studio' && S.designTab === 'look';
+      const show = S.rail === 'studio' && (S.designTab === 'look' || S.designTab === 'layers');
       toolBar.hidden = !show;
       const on = show && S.tool === 'brush';
       view.setToolMode(on); view.canvas.style.cursor = on ? 'crosshair' : '';

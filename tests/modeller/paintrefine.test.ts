@@ -25,3 +25,14 @@ describe('paint refinement on export', () => {
     }, 120_000);
   }
 });
+
+describe('horizontal brush on a flat floor', () => {
+  it('a bowl floor takes a concentric ring at the click radius, not nothing', async () => {
+    const { meshOf, paintWith, brush: b, tally } = await import('./paintlib');
+    const m = meshOf(make('bowl')), floor = m.tris.filter((t) => t.n[2] > 0.95 && t.side !== 'rim' && t.c[2] < 12).sort((x, y) => Math.hypot(...x.c.slice(0, 2)) - Math.hypot(...y.c.slice(0, 2)));
+    const f = floor[Math.floor(floor.length / 2)], rad = Math.hypot(f.c[0], f.c[1]);
+    const slots = paintWith(m, [b(m.d, 2, { r: 2, p: [...f.c, 0, 0, 1], v: 'ring' })]), t = tally(m, slots);
+    expect(t.total).toBeGreaterThan(0);
+    m.tris.forEach((tr, i) => { if (slots[i] === 2) expect(Math.abs(Math.hypot(tr.c[0], tr.c[1]) - rad)).toBeLessThanOrEqual(2 + 1e-6); });
+  });
+});

@@ -30,12 +30,18 @@ export interface PaintRegion {
   /** cadface: ids of whole B-rep faces of the CAD model (vase family), the same in the view and in every export */
   faces?: number[];
 }
-export interface PaintSet { palette: string[]; regions: PaintRegion[]; /** Gap fill: patches of one colour smaller than this (mm²) take the colour around them. 0 / unset: off. */ gapArea?: number }
+export interface PaintSet { palette: string[]; /** Layer names (index = palette index); unset: 'Body', 'Colour n' */ names?: string[]; regions: PaintRegion[]; /** Gap fill: patches of one colour smaller than this (mm²) take the colour around them. 0 / unset: off. */ gapArea?: number }
 /** One printed part inside a mesh: its triangle range and where its own origin sits (coaster plates are laid out side by side). */
 export interface PartRange { part: string; from: number; to: number; ox: number; oy: number }
 
 export const MAX_COLOURS = 16;
 export const DEFAULT_PALETTE = ['#ece6dc', '#c8452d', '#2f6f9f', '#e0b43c', '#4d8b5a', '#2e3138', '#d98aa7', '#7a5aa6'];
+/** Horizontal brush, one rule for the stored stroke and the live preview (unit normals). On a wall it is a band round the piece at the click's height on the same side of the wall; on a flat spot (a floor, a rim) there is no wall to follow, so it is a ring round the axis at the click's radius. */
+export function ringHit(px: number, py: number, pz: number, pnx: number, pny: number, pnz: number, cx: number, cy: number, cz: number, nx: number, ny: number, nz: number, r: number): boolean {
+  if (Math.abs(pnz) > 0.8) return nz * pnz > 0.5 && Math.abs(Math.hypot(cx, cy) - Math.hypot(px, py)) <= r && Math.abs(cz - pz) <= r * 3;
+  const nr = (nx * cx + ny * cy) / (Math.hypot(cx, cy) || 1), nr0 = (pnx * px + pny * py) / (Math.hypot(px, py) || 1);
+  return Math.abs(cz - pz) <= r && Math.abs(nr) >= 0.15 && nr * nr0 > 0;
+}
 export const defaultPaint = (): PaintSet => ({ palette: DEFAULT_PALETTE.slice(0, 4), regions: [] });
 let uid = 0;
 export const newRegion = (kind: PaintKind, d: Design, slot = 2): PaintRegion => {
@@ -165,12 +171,11 @@ function brushMasks(soup: ArrayLike<number>, ranges: PartRange[], regs: PaintReg
         for (let k = 0; k + 5 < st.p.length; k += 6) {
           const px = st.p[k], py = st.p[k + 1], pz = st.p[k + 2], key = st.v === 'col' ? `${Math.round(px / step)},${Math.round(py / step)}` : `${Math.round(pz / step)}`;
           if (seen.has(key)) continue; seen.add(key);
-          const nr0 = (st.p[k + 3] * px + st.p[k + 4] * py) / (Math.hypot(px, py) || 1);
           for (let t = 0; t < n; t++) {
             if (part[t] !== pi || m[t]) continue;
             const cx = c[t * 6], cy = c[t * 6 + 1], cz = c[t * 6 + 2], nx = c[t * 6 + 3], ny = c[t * 6 + 4], nz = c[t * 6 + 5];
             if (st.v === 'col') { if (arcDist(cx, cy, px, py) > st.r || nx * st.p[k + 3] + ny * st.p[k + 4] + nz * st.p[k + 5] < 0.3) continue; }
-            else { const nr = (nx * cx + ny * cy) / (Math.hypot(cx, cy) || 1); if (Math.abs(cz - pz) > st.r || Math.abs(nr) < 0.15 || nr * nr0 <= 0) continue; }
+            else if (!ringHit(px, py, pz, st.p[k + 3], st.p[k + 4], st.p[k + 5], cx, cy, cz, nx, ny, nz, st.r)) continue;
             m[t] = 1;
           }
         }
