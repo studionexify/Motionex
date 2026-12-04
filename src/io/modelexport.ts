@@ -201,6 +201,30 @@ function meshXml(w: Welded, painted: boolean): string {
   return out.join('\n');
 }
 
+/** Lays pieces out on 256 mm square plates (Bambu's common bed). Pieces whose footprints overlap (a case's floor and wall) stay together;
+ *  shelves fill left to right, and a piece that no longer fits starts the next plate. Plates sit side by side 1.2 beds apart, as in
+ *  Bambu Studio's multi-plate view. Returns each solid's XY move and its plate (0-based). */
+export function layoutPlates(solids: Solid[], bed = 256, gap = 8): { move: [number, number][]; plate: number[]; count: number } {
+  const box = solids.map((s) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let k = 0; k < s.soup.length; k += 3) { a = Math.min(a, s.soup[k]); c = Math.max(c, s.soup[k]); b = Math.min(b, s.soup[k + 1]); d = Math.max(d, s.soup[k + 1]); } return [a, b, c, d]; });
+  const root = solids.map((_, i) => i), find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i])));
+  for (let i = 0; i < solids.length; i++) for (let j = i + 1; j < solids.length; j++) if (box[i][0] < box[j][2] && box[j][0] < box[i][2] && box[i][1] < box[j][3] && box[j][1] < box[i][3]) root[find(j)] = find(i);
+  const groups = new Map<number, number[]>(); solids.forEach((_, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), i]); });
+  const cl = [...groups.values()].map((ids) => { const b = [Math.min(...ids.map((i) => box[i][0])), Math.min(...ids.map((i) => box[i][1])), Math.max(...ids.map((i) => box[i][2])), Math.max(...ids.map((i) => box[i][3]))]; return { ids, b, w: b[2] - b[0], h: b[3] - b[1], plate: 0, x: 0, y: 0 }; });
+  const usable = bed - 2 * gap; let plate = 0, cx = 0, cy = 0, rowH = 0;
+  for (const c of [...cl].sort((p, q) => p.w * p.h - q.w * q.h)) {   // smallest first: a set of identical plates lands together, its larger case after
+    if (cx > 0 && cx + c.w > usable) { cy += rowH + gap; cx = 0; rowH = 0; }
+    if (cy > 0 && cy + c.h > usable) { plate++; cx = 0; cy = 0; rowH = 0; }
+    Object.assign(c, { plate, x: cx, y: cy }); cx += c.w + gap; rowH = Math.max(rowH, c.h);
+  }
+  const count = plate + 1, cols = Math.ceil(Math.sqrt(count)), move: [number, number][] = [], plateOf: number[] = [];
+  for (let p = 0; p < count; p++) {
+    const on = cl.filter((c) => c.plate === p), w = Math.max(...on.map((c) => c.x + c.w)), h = Math.max(...on.map((c) => c.y + c.h));
+    const ox = (p % cols) * bed * 1.2 + (bed - w) / 2, oy = -Math.floor(p / cols) * bed * 1.2 + (bed - h) / 2;
+    for (const c of on) for (const i of c.ids) { move[i] = [ox + c.x - c.b[0], oy + c.y - c.b[1]]; plateOf[i] = p; }
+  }
+  return { move, plate: plateOf, count };
+}
+
 /** 3MF. Unpainted pieces: one plain model file, one object per part. Painted pieces (solids carry `slots`): laid out the way
  *  Bambu Studio writes a project: an assembly per part pointing at 3D/Objects/object_N.model, per-triangle `paint_color`
  *  filament codes, `Metadata/model_settings.config` and `Metadata/project_settings.config` with the filament colours, so the
@@ -213,7 +237,7 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
   if (!painted) {
     const out: string[] = [`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="${CORE}">\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Application">Modeller</metadata>\n <resources>\n`];
     solids.forEach((s, i) => out.push(`  <object id="${i + 1}" name="${esc(s.name)}" type="model">\n${meshXml(welded[i], false)}\n  </object>\n`));
-    out.push(' </resources>\n <build>\n'); solids.forEach((_, i) => out.push(`  <item objectid="${i + 1}"/>\n`)); out.push(' </build>\n</model>\n');
+    out.push(' </resources>\n <build>\n'); const lay0 = layoutPlates(solids); solids.forEach((_, i) => out.push(`  <item objectid="${i + 1}" transform="1 0 0 0 1 0 0 0 1 ${num(lay0.move[i][0])} ${num(lay0.move[i][1])} 0"/>\n`)); out.push(' </build>\n</model>\n');
     z.file('[Content_Types].xml', types());
     z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="${MODEL_TYPE}"/></Relationships>`);
     z.file('3D/3dmodel.model', out.join(''));
@@ -221,10 +245,8 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
   }
   // painted: Bambu project layout
   const pal = colours!.palette.map(hex6), used = Math.max(1, ...welded.map((w) => w.slots?.reduce((m, v) => Math.max(m, v), 1) ?? 1)), nF = Math.min(pal.length, Math.max(used, 1));
-  // centre the set on a 256 × 256 mm plate (the common Bambu bed); Arrange in the slicer moves it anywhere else
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const s of solids) for (let k = 0; k < s.soup.length; k += 3) { x0 = Math.min(x0, s.soup[k]); x1 = Math.max(x1, s.soup[k]); y0 = Math.min(y0, s.soup[k + 1]); y1 = Math.max(y1, s.soup[k + 1]); }
-  const tx = 128 - (x0 + x1) / 2, ty = 128 - (y0 + y1) / 2, I = '1 0 0 0 1 0 0 0 1';
+  // every piece on a 256 × 256 mm plate (the common Bambu bed), extra plates beside the first; Arrange in the slicer moves it anywhere else
+  const lay = layoutPlates(solids), I = '1 0 0 0 1 0 0 0 1';
   const head = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="${CORE}" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="${PROD}" requiredextensions="p">\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Application">BambuStudio-${BAMBU_VERSION}</metadata>\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Designer">Modeller</metadata>\n`;
   const bases = pal.slice(0, nF).map((c, i) => `<base name="Colour ${i + 1}" displaycolor="${c}FF"/>`).join('');
   const root: string[] = [head, ' <resources>\n'], rels: string[] = [], cfg: string[] = [];
@@ -235,8 +257,8 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
     root.push(`  <object id="${id}" name="${esc(s.name)}" type="model"><components><component p:path="/${file}" objectid="1" transform="${I} 0 0 0"/></components></object>\n`);
     cfg.push(` <object id="${id}">\n  <metadata key="name" value="${esc(s.name)}"/>\n  <metadata key="extruder" value="1"/>\n  <part id="1" subtype="normal_part">\n   <metadata key="name" value="${esc(s.part ?? s.name)}"/>\n   <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n   <metadata key="extruder" value="1"/>\n  </part>\n </object>\n`);
   });
-  root.push(' </resources>\n <build>\n'); solids.forEach((_, i) => root.push(`  <item objectid="${i + 1}" transform="${I} ${num(tx)} ${num(ty)} 0" printable="1"/>\n`)); root.push(' </build>\n</model>\n');
-  const plate = ` <plate>\n  <metadata key="plater_id" value="1"/>\n  <metadata key="plater_name" value=""/>\n  <metadata key="locked" value="false"/>\n${solids.map((_, i) => `  <model_instance>\n   <metadata key="object_id" value="${i + 1}"/>\n   <metadata key="instance_id" value="0"/>\n  </model_instance>\n`).join('')} </plate>\n`;
+  root.push(' </resources>\n <build>\n'); solids.forEach((_, i) => root.push(`  <item objectid="${i + 1}" transform="${I} ${num(lay.move[i][0])} ${num(lay.move[i][1])} 0" printable="1"/>\n`)); root.push(' </build>\n</model>\n');
+  const plate = Array.from({ length: lay.count }, (_, p) => ` <plate>\n  <metadata key="plater_id" value="${p + 1}"/>\n  <metadata key="plater_name" value=""/>\n  <metadata key="locked" value="false"/>\n${solids.map((_, i) => (lay.plate[i] !== p ? '' : `  <model_instance>\n   <metadata key="object_id" value="${i + 1}"/>\n   <metadata key="instance_id" value="0"/>\n  </model_instance>\n`)).join('')} </plate>\n`).join('');
   z.file('[Content_Types].xml', types('<Default Extension="config" ContentType="text/xml"/>'));
   z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-0" Type="${MODEL_TYPE}"/></Relationships>`);
   z.file('3D/_rels/3dmodel.model.rels', `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join('')}</Relationships>`);
@@ -244,6 +266,7 @@ export async function threeMF(solids: Solid[], title: string, colours?: ModelCol
   z.file('Metadata/model_settings.config', `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${cfg.join('')}${plate}</config>\n`);
   z.file('Metadata/project_settings.config', JSON.stringify({
     version: BAMBU_VERSION, from: 'project', name: 'project_settings',
+    printable_area: ['0x0', '256x0', '256x256', '0x256'], printable_height: '250',   // without a bed the slicer falls back to a 200 mm one
     filament_colour: pal.slice(0, nF), filament_type: pal.slice(0, nF).map(() => 'PLA'), filament_settings_id: pal.slice(0, nF).map(() => 'Generic PLA'),
   }, null, 2));
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
