@@ -127,8 +127,8 @@ const WAVES: [WaveShape, string][] = [['sine', 'Smooth'], ['rounded', 'Rounded']
 
 export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => void {
   const host = opts.host, canDownload = opts.download !== false, M = opts.mode === 'modeller';
-  /** The Modeller makes vases, bowls and coasters; lamps belong to the Studio. */
-  const FAMS = M ? FAMILIES.filter((f) => f.id !== 'pendant' && f.id !== 'shade') : FAMILIES.filter((f) => f.id !== 'keychain');
+  /** Keychains are a Modeller piece only. */
+  const FAMS = M ? FAMILIES : FAMILIES.filter((f) => f.id !== 'keychain');
   const KEY = M ? 'modeller.state.v1' : KEY_STUDIO, LIB = M ? 'modeller.library.v1' : LIB_STUDIO;
   const saved = ls.get<Partial<State>>(KEY, {});
   const S: State = {
@@ -138,7 +138,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     physics: { ...physicsFor(saved.slice?.printer ?? DEFAULT_SLICE.printer), ...saved.physics }, pathStyle: saved.pathStyle ?? 'ribbons', colorBy: saved.colorBy ?? 'feature', libOpen: saved.libOpen ?? {},
   };
   S.activeRule = S.rules[0]?.id ?? null;
-  if (opts.mode === 'modeller') { if (S.design.family === 'pendant' || S.design.family === 'shade') S.design = defaultDesign('vase'); sanitizeDesign(S.design); }   // a saved design may use a relief that is no longer offered
+  if (M) sanitizeDesign(S.design);
+  if (M && !S.printer) S.printer = { kind: 'profile', id: PRINTERS.some((p) => p.id === S.slice.printer) ? S.slice.printer : PRINTERS[0].id, nozzle: 0.4 };   // Modeller has no printer gate: start on a known machine   // a saved design may use a relief that is no longer offered
   // pieces saved before lamp fittings existed: give pendants and table shades their holder seat
   const adoptFitting = (d: Design) => { if (isLamp(d) && !d.fitting) { d.fitting = defaultFitting(d.family); fitOpening(d); } };
   adoptFitting(S.design);
@@ -303,8 +304,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const top = M
     ? h('header', { class: 'mxs-top' },
       h('div', { class: 'mxs-tleft' }, h('div', { class: 'mxs-brand' }, h('span', { class: 'mxs-logo' }, 'M'), h('b', {}, 'Modeller')), menuBar(), h('span', { class: 'mxs-popwrap mxs-setwrap' }, settingsPop)),
-      h('div', { class: 'mxs-tgroup mxs-tmid' }, undoB, redoB, nameIn, saveB),
-      h('div', { class: 'mxs-tgroup mxs-right' }, backB, surpriseB, themeB, topExport))
+      h('div', { class: 'mxs-tgroup mxs-tmid' }, undoB, redoB, nameIn, saveB, steps),
+      h('div', { class: 'mxs-tgroup mxs-right' }, backB, surpriseB, printerBox, sliceTopB, themeB, topExport))
     : h('header', { class: 'mxs-top' },
       h('div', { class: 'mxs-brand' }, h('b', {}, 'Motionex'), h('small', {}, 'Studio'), h('span', { class: 'mxs-popwrap' }, settingsB, settingsPop)),
       h('div', { class: 'mxs-tgroup' }, undoB, redoB, nameIn, saveB),
@@ -439,7 +440,6 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const printerKey = () => (S.printer ? `${S.printer.kind}:${S.printer.id}:${S.printer.nozzle}` : '');
   printerSel.onchange = () => { if (printerSel.value === '__manage') { printerSel.value = printerKey(); openPrinters(); return; } choosePrinter(printerSel.value); };
   const renderPrinterSel = () => {
-    if (M) return;
     const { devs, profiles } = printerList();
     printerSel.innerHTML = '';
     printerSel.append(h('option', { value: '', disabled: true }, 'Select printer & nozzle…'));
@@ -595,12 +595,11 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function updateTop() {
     undoB.disabled = !past.length; redoB.disabled = !future.length;
     if (document.activeElement !== nameIn) nameIn.value = S.design.name;
-    if (!M && !steps.childElementCount) for (const [id, label, ic] of [['design', 'Design', 'design'], ['motion', 'Motion', 'motion']] as const) {
+    if (!steps.childElementCount) for (const [id, label, ic] of [['design', 'Design', 'design'], ['motion', M ? 'G-code' : 'Motion', 'motion']] as const) {
       const b = h('button', { role: 'tab', class: 'mxs-step', 'data-step': id }, icon(ic, 16), h('span', {}, label), h('i', { class: 'mxs-dot', title: 'Changed since last slice', hidden: true }));
       b.onclick = () => { S.step = id; S.rail = 'studio'; renderAll(); };
       steps.append(b);
     }
-    if (M) { surpriseB.hidden = false; return; }
     sliceTopB.classList.toggle('on', S.step === 'slice');
     sliceTopB.classList.toggle('mxs-stale-dot', !!(result && stale));
     for (const b of steps.querySelectorAll<HTMLButtonElement>('.mxs-step')) {
@@ -699,8 +698,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   function renderPanel() {
     right.innerHTML = '';
     right.append(h('div', { class: 'mxs-ptitle' }, 'Properties'));
-    if (M) designPanel();
-    else if (S.step === 'design') designPanel();
+    if (S.step === 'design') designPanel();
     else if (S.step === 'motion') motionPanel();
     else slicePanel();
   }
@@ -1339,7 +1337,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   const COLOUR_FMTS = ['3mf', 'glb', 'dae', 'fbx', 'obj', 'ply'];
   const colourFmt = () => { if (!COLOUR_FMTS.includes(S.fmt)) S.fmt = '3mf'; };   // painting moves the export to a format that keeps colours, unless one already does
   function renderTools() {
-    if (M) {
+    if (M && S.step === 'design') {
       const show = S.rail === 'studio' && (S.designTab === 'look' || S.designTab === 'layers');
       toolBar.hidden = !show;
       const on = show && S.tool === 'brush';
@@ -1434,7 +1432,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
   // Modeller brush: drag over the model; dabs show at once, the stroke is stored when you let go
   let mStroke: { region: PaintRegion; stroke: BrushStroke; last: [number, number, number] } | null = null;
-  const brushOn = () => M && !toolBar.hidden && S.tool === 'brush';
+  const brushOn = () => M && S.step === 'design' && !toolBar.hidden && S.tool === 'brush';
   const mDab = (e: PointerEvent) => {
     if (!mStroke || view.pinching()) return;
     const hit = view.pickSurface(e.clientX, e.clientY); if (!hit) return;
@@ -1935,6 +1933,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     stage.hidden = !onStudio; right.hidden = !onStudio; strip.hidden = !onStudio; page.hidden = onStudio;
     body.classList.toggle('mxs-paged', !onStudio); backB.hidden = onStudio;
     if (onStudio) syncPath();
+    actualB.hidden = !M || !opts.cadWasm || S.step !== 'design';   // the exact CAD view belongs to the model, not the toolpath
     renderTools(); paintRules();
     if (onStudio) { renderPanel(); renderEstimate(); renderViewBar(); (stage.querySelector('.mxs-crumb') as HTMLElement).textContent = `${M ? 'Modeller' : 'Motionex'} · ${S.step === 'design' ? 'Design' : S.step === 'motion' ? 'Motion' : 'Slice'} · ${FAMILIES.find((f) => f.id === S.design.family)?.name}${isStandPart(S.design) ? ' · Stand' : ''}`; }
     else renderPage();

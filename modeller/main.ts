@@ -1,8 +1,9 @@
-// Modeller: the product generator (vases, pendants, table shades with stands, bowls, coaster sets)
-// without motions, slicing or printers. Designs are CAD (B-rep); exports STEP (CAD) plus STL, 3MF, OBJ, PLY and AMF (mesh). Runs as one self-contained page.
+// Modeller: the product generator (vases, pendants, table shades with stands, bowls, coaster sets, keychains)
+// with a G-code step (path effects) and a slicer. Designs are CAD (B-rep); exports STEP (CAD) plus STL, 3MF, OBJ, PLY and AMF (mesh). Runs as one self-contained page.
 import JSZip from 'jszip';
 import { mountStudio } from '../src/workbench/studio';
 import MeshWorker from '../src/workbench/mesh.worker?worker&inline';
+import SliceWorker from '../src/workbench/slice.worker?worker&inline';
 import '../src/workbench/studio.css';
 import { idb } from './idb';
 import { startPwa } from './pwa';
@@ -50,6 +51,7 @@ mountStudio(document.getElementById('app')!, {
   mode: 'modeller',
   save,
   meshWorker: () => new MeshWorker(),
+  worker: () => new SliceWorker(),
   cadWasm,
   storage: idb,
 });
