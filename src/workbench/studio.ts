@@ -9,6 +9,7 @@ import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES
 import { heightBytes, type HeightMap } from './reliefs';
 import { fileToKeyVec, fileToMap, fileToVector, keyVecToMap, textToKeyVec, textToMap, textToVector } from './relief-import';
 import { keychainCadReason } from '../cad/keychainCad';
+import { openFitDialog } from './fitDialog';
 import { offers, sanitizeDesign, EXACT_PATTERNS, relieflistAllowed, VASE_RELIEFS } from '../cad/allowed';
 import { patternGeo } from './patterngeo';
 import { caseHeight, COASTER_SHAPES } from './coaster';
@@ -890,6 +891,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
           ped || (f.build ?? 'standard') === 'light' ? row(ped ? 'Wall thickness' : 'Wall (hollow legs)', num(() => f.standWall ?? 0, (v) => { F().standWall = v || undefined; }, 0, 10, 0.2, 'mm', dChange), '0 = automatic from the size and build. The pedestal wall, or the wall of hollow (light) legs.') : null);
       }
     }
+    if (M && opts.cadWasm) kids.push(h('div', { class: 'mxs-btnrow' }, btn('Connector test piece…', () => openFitDialog(root, view, (name, data) => { void saveOut(exportB, name, data); }, () => root.dataset.theme === 'dark')), ), h('p', { class: 'mxs-hint' }, 'A plug and socket pair for the lamp joint (collar, bayonet, thread, press-fit): print it to test the fit before the lamp.'));
     const warns = fittingWarnings(d), seat = seatOf(d);
     for (const w of warns) kids.push(h('div', { class: 'mxs-est-w' }, w));
     if (seat && Math.min(minInner(d, (seat.z0 + seat.z1) / 2), minInner(d, seat.top ? seat.z0 : seat.z1)) < seatNeed(d) - 0.05) kids.push(h('div', { class: 'mxs-btnrow' }, btn('Widen the opening to fit', () => { fitOpening(d); redo(); })));

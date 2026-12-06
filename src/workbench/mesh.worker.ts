@@ -7,12 +7,13 @@ import { kernelLoaded, loadKernel, type Kernel } from '../cad/kernel';
 import { cadBuiltMesh, cadExportSolids, cadFamily, cadRevolvedExportSolids, cadRevolvedMesh, cadRevolvedStepBytes, cadStepBytes, cadUnsupported, isRevolved } from '../cad/builtCad';
 import { progress, setProgressSink } from '../cad/progress';
 import { relieflistAllowed } from '../cad/allowed';
+import { fitMeshes, fitSolids, fitStep, type FitLayout, type FitParams } from '../cad/fitCad';
 import { keychainCadReason } from '../cad/keychainCad';
 import type { ExportDetail } from '../cad/coasterMesh';
 let K: Kernel | null = null;
 let curId = 0;
 setProgressSink((label, overall) => (self as any).postMessage({ kind: 'progress', id: curId, label, overall }));
-self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; format?: ModelFormat; base?: string; scope?: ExportScope; detail?: ExportDetail; strict?: boolean }>) => {
+self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'file' | 'init' | 'cad' | 'fit'; wasm?: ArrayBuffer; quality?: 'quick' | 'view'; key?: string; design: any; fit?: FitParams; layout?: FitLayout; format?: ModelFormat; base?: string; scope?: ExportScope; detail?: ExportDetail; strict?: boolean }>) => {
   const { id, kind, design, quality = 'view', key = '' } = e.data;
   curId = id;
   try {
@@ -23,6 +24,13 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
       if (!K) throw new Error('The CAD kernel is not ready, so nothing was exported. Wait for it to start and export again.');
       const why = isRevolved(design) ? relieflistAllowed(design) : cadUnsupported(K, design);
       if (why && (isCadFormat(e.data.format ?? 'stl') || !isRevolved(design))) throw new Error(`Not exported, because it cannot be built as exact CAD: ${why}. Choose a mesh format (STL, 3MF, OBJ…) instead.`);
+    }
+    if (kind === 'fit') {   // the lamp connector pair: preview meshes, or a file
+      if (!K) throw new Error('CAD kernel not loaded');
+      const fit = e.data.fit!, base = e.data.base ?? 'fit';
+      if (!e.data.format) { const parts = fitMeshes(K, fit, e.data.layout ?? 'assembled'); (self as any).postMessage({ id, ok: true, kind: 'fit', parts }, parts.flatMap((q) => [q.pos.buffer, q.normal.buffer, q.idx.buffer])); return; }
+      const f = isCadFormat(e.data.format) ? { name: `${base}.step`, data: await fitStep(K, fit), mime: 'model/step' } : await writeModel(fitSolids(K, fit), e.data.format, base);
+      (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
     }
     if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
     if (kind === 'cad') {

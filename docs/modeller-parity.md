@@ -82,8 +82,8 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 | Socket E27 / E14 holder, bore | Have | `fitting.ts` holders from the Lumonex catalogue |
 | LED kit seat, LED tube Ø | Have | phase 4: seat kind `led`, tube Ø + clearance, round so mesh, CAD and slicer reuse `seatOf` |
 | Cord type, cord slot + lock, exit trim | Partial | cord hole and M10 grip exist; slot + lock + trim are asymmetric: needs a decision (see below) |
-| Fit: Collar / Bayonet / Thread / Press-fit, pins, shoulder, clearance | Partial | shade-on-stand has a 3 mm spigot (`STAND_SPIGOT`). `interlock.ts` is multi-material layer interlock, not a joint: no reuse. Bayonet and thread are asymmetric |
-| Bayonet test piece | Missing | |
+| Fit: Collar / Bayonet / Thread / Press-fit, pins, shoulder, clearance | Partial | phase 4: exact B-rep plug + socket pair in `src/cad/fitCad.ts`, opened from Lamp fitting → Connector test piece (STEP / STL / 3MF, assembled ⇄ exploded); geometry tested for fit (`tests/cad/fit.test.ts`). NOT yet on the lamp itself: shoulder angle, auto Ø, skirt, top/bottom female/male, connection-to-piece styles, lock clearance. | shade-on-stand has a 3 mm spigot (`STAND_SPIGOT`). `interlock.ts` is multi-material layer interlock, not a joint: no reuse. Bayonet and thread are asymmetric |
+| Bayonet test piece | Have | Connector test piece dialog: Ø 40–120, pins 2–8, projection 2–8, height 8–30, turn 10–45, clearance 0.1–0.8 |
 | Feet / tripod styles | Have | `stand.ts` (14 stand types, beyond spec) |
 | Pendant top bore with E27 / E14 shortcuts | Have | Lamp holder select + `Fitting.hole` override |
 | Ceiling rose | Missing | |

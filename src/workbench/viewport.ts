@@ -393,6 +393,25 @@ export class StudioView {
       }).catch((e) => { if (strict) end(new Error(`The CAD kernel could not start (${(e as Error)?.message ?? e}), so nothing was exported.`)); else send(); });
     });
   }
+  /** A job for the lamp-connector pair in its own kernel worker: preview meshes (no format) or a file. */
+  fitRun(fit: unknown, opts: { layout?: string; format?: ModelFormat; base?: string }): Promise<{ parts?: { name: string; pos: Float32Array; normal: Float32Array; idx: Uint32Array }[]; file?: ExportFile }> {
+    if (!this.meshWorker || !this.cadWasm) return Promise.reject(new Error('The CAD kernel is not available. Reload the page and try again.'));
+    const w = this.meshWorker();
+    return new Promise((ok, no) => {
+      const end = (err?: Error, v?: { parts?: never; file?: ExportFile }) => { w.terminate(); if (err) no(err); else ok(v!); };
+      w.onerror = (e) => end(new Error(e.message || 'The connector could not be built'));
+      w.onmessage = (e) => {
+        const m = e.data;
+        if (m?.kind === 'progress') return;
+        if (m?.kind === 'init') { if (!m.ok) { end(new Error('The CAD kernel did not start')); return; } w.postMessage({ id: -7, kind: 'fit', design: null, fit, layout: opts.layout, format: opts.format, base: opts.base }); return; }
+        if (m?.ok) end(undefined, { parts: m.parts, file: m.file }); else end(new Error(m?.error ?? 'The connector could not be built'));
+      };
+      void (this.cadBytes ? Promise.resolve(this.cadBytes) : this.cadWasm!()).then((b) => {
+        if (!b) { end(new Error('The CAD kernel data is missing')); return; }
+        this.cadBytes = b; w.postMessage({ id: -6, kind: 'init', wasm: b.slice(0) });
+      }).catch((er) => end(new Error(String((er as Error)?.message ?? er))));
+    });
+  }
   /** Stop what is running: an export, or the exact build (the previous model stays; `rebuild()` tries again). */
   cancelBuild() {
     if (this.exportCancel) { this.exportCancel(); return; }
