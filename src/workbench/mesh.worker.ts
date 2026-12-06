@@ -60,7 +60,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
     }
     if (kind === 'file') {
       if (e.data.format && isCadFormat(e.data.format)) { const base = e.data.base ?? 'model'; const f = { name: `${base}.step`, data: writeStep(cadSolids(design, e.data.scope), base), mime: 'model/step' }; (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return; }
-      const f = await writeModel(exportSolids(design, e.data.scope), e.data.format ?? 'stl', e.data.base ?? 'model', design.paint ? { palette: design.paint.palette } : undefined);
+      const f = await writeModel(exportSolids(design, e.data.scope, e.data.detail === 'fast' ? 'view' : 'export'), e.data.format ?? 'stl', e.data.base ?? 'model', design.paint ? { palette: design.paint.palette } : undefined);
       (self as any).postMessage({ id, ok: true, file: f }, [f.data.buffer]); return;
     }
     const m = buildMesh(design, quality);

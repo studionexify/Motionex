@@ -282,7 +282,6 @@ export const PATTERNS: Pattern[] = [
     ['ringround', 'Rings, half-round', 20, 1.5, (_u, v) => Math.sqrt(Math.max(0, 1 - (2 * fr(v) - 1) ** 2))],
     ['ringstep', 'Rings, stepped', 20, 1.5, (_u, v) => Math.floor(fr(v) * 3) / 2],
     ['ringv', 'Rings, V-groove', 20, 1.5, (_u, v) => Math.abs(2 * fr(v) - 1)],
-    ['seedhead', 'Spiral seed head', 6, 1.5, (u, v) => cl(0.5 + 0.5 * Math.cos(TAU * (u * 3 + v * 5)) * Math.cos(TAU * (u * 5 - v * 3)) * 1.4)],
     ['origami', 'Origami folds', 8, 2, (u, v) => 0.5 * (tri(u + v) + tri(u - v))],
     ['crumpled', 'Crumpled', 8, 2, (u, v, s) => cl(Math.abs(fbm(u * 2, v * 2, s) - 0.5) * 3), true],
     ['chiseled', 'Chiseled', 8, 2, (u, v, s) => { const q = voro(u, v, s); return cl(q.id * 0.7 + 0.3 * (1 - q.d1)); }, true],

@@ -66,7 +66,7 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 | Pyramid | Have | |
 | Triangle, Lattice, Cubes | Have | library `triangles`, `geolattice`, `cubes` |
 | Hexagon, Voronoi | Have | `hexcells`, `voronoi` |
-| Gyroid, Sunflower, Pine cone | Have | library `gyroid`, `pinecone`; phase 3 `seedhead` (spiral lattice, slow to build: 15 s export) |
+| Gyroid, Sunflower, Pine cone | Have | library `gyroid`, `pinecone`; Sunflower dropped: its spiral lattice exported 300 MB |
 | Origami, Crumpled, Chiseled, Low poly | Have | phase 3, mesh only |
 | Hammered, Sand | Have | |
 | Openwork (through holes): Stepped checker, Basket, Open diamonds | Deferred | needs through-holes in vase walls (mesh, slicer, overhang); separate change |
