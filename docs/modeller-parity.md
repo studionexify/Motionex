@@ -18,7 +18,7 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 | Import STL as fixed mesh, scale / orient | Missing | Studio has mesh import in engine; not in Modeller |
 | Theme toggle | Have | settings pop |
 | Export STL / 3MF / OBJ / PLY / AMF / STEP | Have | Modeller export dialog (more than spec) |
-| Steps Studio / G-code / Slicer | Partial | Studio has Design / Motion / Slice (`S.step`); hidden in Modeller (`studio.ts:598`, `603`) |
+| Steps Design / G-code / Slicer | Have | phase 1; hidden for coasters and keychains (flat plates, no nozzle path) |
 | Family rail | Partial | Vase, Bowl & tray, Coasters, Keychains shown; Pendant + Table shade hidden in Modeller (`studio.ts:131`, `141`); Sconce, Modular, Wall panel, Floor lamp missing |
 | Part chips (multi-part pieces) | Partial | `d.part` piece / stand only; no chip row with show / hide / colour / remove |
 | Startup piece varies | Missing | |
@@ -34,8 +34,8 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 | Smoothing 0–1 (0.8) | Have | |
 | Top view: Round, Faceted, Square, Petal, Star, Fluted, Flower, Teeth | Have | `SECTIONS` |
 | Top view: Drop, Drawn (draw / pen / SVG) | Missing | |
-| Sides 3–60, lobe depth 0.05–0.5 | Have | check UI ranges |
-| Height 30–300 (1000 floor lamp), Max Ø 30–260 | Partial | check UI clamps |
+| Sides 3–60, lobe depth 0.05–0.5 | Have | |
+| Height 30–300, Max Ø 30–260 | Have | floor lamp 1000 comes with that family |
 | Wall as loops × line (1–6) | Missing | wall is mm (`d.wall`); add loops mode tied to line width |
 | Open bottom | Have | |
 | Closed top (vases) | Missing | |
@@ -43,7 +43,8 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 | Twist 0–360, shape Even / S / Back and forth | Have | `twistShape` linear / s / wave |
 | Widen bore at bottom 0–80 | Missing | |
 | Tilt wall −0.5…0.6 | Missing | |
-| Floor thickness 1–12 | Have | `floorThickness` |
+| Floor thickness | Have | `floorThickness` (0.6 mm … 30 % of height) |
+| Wall profile along the height | Have | beyond spec |
 | Lamp length + Calculate (modular) | Missing | with Modular |
 
 ## 4. Relief tab

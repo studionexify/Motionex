@@ -600,6 +600,10 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       b.onclick = () => { S.step = id; S.rail = 'studio'; renderAll(); };
       steps.append(b);
     }
+    // flat plates (coasters, keychains) have no nozzle path here: export the mesh and slice it in your slicer
+    const flat = S.design.family === 'coaster' || S.design.family === 'keychain';
+    if (flat && S.step !== 'design') S.step = 'design';
+    steps.hidden = sliceTopB.hidden = printerBox.hidden = flat;
     sliceTopB.classList.toggle('on', S.step === 'slice');
     sliceTopB.classList.toggle('mxs-stale-dot', !!(result && stale));
     for (const b of steps.querySelectorAll<HTMLButtonElement>('.mxs-step')) {
