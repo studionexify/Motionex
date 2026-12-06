@@ -905,8 +905,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       const editor = profileEditor();
       right.append(group('Piece profile', editor.el,
         h('div', { class: 'mxs-btnrow' },
-          btn('Curve', () => { D().smoothing = 0.8; dChange(); editor.draw(); }, D().smoothing > 0.4),
-          btn('Straight', () => { D().smoothing = 0; dChange(); editor.draw(); }, D().smoothing <= 0.4),
+          btn('All curve', () => { D().smoothing = 0.8; D().profile.forEach((q) => delete q.k); dChange(); editor.draw(); }, D().smoothing > 0.4 && !D().profile.some((q) => q.k)),
+          btn('All straight', () => { D().smoothing = 0; D().profile.forEach((q) => delete q.k); dChange(); editor.draw(); }, D().smoothing <= 0.4),
           h('span', { class: 'mxs-grow' }),
           ibtn('plus', 'Add point', () => { editor.addPoint(); }), ibtn('minus', 'Remove point', () => editor.removePoint()),
           ibtn('reset', 'Reset to outline', () => { const o = OUTLINES.find((x) => x.id === D().outline); if (o) { D().profile = structuredClone(o.pts); dChange(); editor.draw(); } })),
@@ -931,6 +931,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         row('Narrow at top', num(() => D().narrowTop, (v) => (D().narrowTop = v), -0.6, 0.6, 0.01, '', dChange), Math.abs(D().narrowTop) > 0.45 ? 'Strong taper: check the overhang.' : undefined),
         row('Twist', num(() => D().twist, (v) => (D().twist = v), 0, 360, 5, '°', dChange)),
         row('Twist shape', select([['linear', 'Even'], ['s', 'S-curve'], ['wave', 'Back and forth']], () => D().twistShape, (v) => (D().twistShape = v), dChange)),
+        row('Wall lines', num(() => Math.max(1, Math.round(D().wall / S.slice.lineWidth)), (v) => (D().wall = Math.round(v) * S.slice.lineWidth), 1, 6, 1, '', dChange), `= ${D().wall.toFixed(2)} mm at ${S.slice.lineWidth} mm lines`),
         row('Wall thickness', num(() => D().wall, (v) => (D().wall = v), S.slice.lineWidth, 8, 0.05, 'mm', dChange), `${wallLines(D(), S.slice)} line${wallLines(D(), S.slice) > 1 ? 's' : ''} per layer`),
         row('Open bottom', toggle(() => D().openBottom, (v) => (D().openBottom = v), dChange))));
       {   // wall thickness along the height, and the base: both change the exact inner surface (CAD, preview and every export follow)
@@ -1950,7 +1951,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const rIn = h('input', { type: 'number', step: '0.5', 'aria-label': 'Point diameter' }) as HTMLInputElement;
     const zIn = h('input', { type: 'number', step: '0.5', 'aria-label': 'Point height' }) as HTMLInputElement;
     const tip = h('div', { class: 'mxs-hint mxs-keep' }, 'Drag a point to reshape · double-click to add · Delete removes · arrows nudge');
-    const el = h('div', { class: 'mxs-profwrap' }, c, h('div', { class: 'mxs-pnums' }, h('label', {}, 'Ø'), rIn, h('label', {}, 'height'), zIn, h('span', { class: 'mxs-unit' }, 'mm')), tip);
+    const segB = h('button', { class: 'mxs-btn mxs-sm', title: 'Switch the stretch of the profile from the selected point up to the next one between a smooth curve and a straight line' }) as HTMLButtonElement;
+    const el = h('div', { class: 'mxs-profwrap' }, c, h('div', { class: 'mxs-pnums' }, h('label', {}, 'Ø'), rIn, h('label', {}, 'height'), zIn, h('span', { class: 'mxs-unit' }, 'mm')), segB, tip);
     let sel = 0, drag = false, hover = -1;
     const pad = 24, maxR = () => D().maxDiameter / 2;
     // The axis sits in the middle of the canvas, so the radius gets only half its width. The canvas follows the piece's
@@ -1989,6 +1991,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
         const [x, y] = toPx(p), txt = `Ø ${(p.r * nk(p.t) * maxR() * 2).toFixed(1)} · ${(p.t * D().height).toFixed(1)} mm`;
         g.font = '600 10px system-ui'; const tw = g.measureText(txt).width, tx = Math.max(4, Math.min(W - tw - 6, x + 9 + tw > W - 4 ? x - tw - 9 : x + 9)), ty = y - 9 < 12 ? y + 16 : y - 9;
         g.fillStyle = css('--mxs-text'); g.textAlign = 'left'; g.fillText(txt, tx, ty);
+        const top = isEndPt(p) && p.t >= Math.max(...D().profile.map((q) => q.t));
+        segB.disabled = top; segB.textContent = top ? 'Top point: no segment above' : p.k === 'line' ? 'Segment above: straight (click for curve)' : 'Segment above: curve (click for straight)';
         rIn.value = (p.r * nk(p.t) * maxR() * 2).toFixed(1); zIn.value = (p.t * D().height).toFixed(1);
       }
     };
@@ -2030,6 +2034,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     zIn.onchange = () => { const p = D().profile[sel]; if (p && !isEndPt(p)) { p.t = Math.max(0, Math.min(1, +zIn.value / D().height)); D().profile.sort((a, b) => a.t - b.t); sel = D().profile.indexOf(p); dChange(); draw(); } else draw(); };
     const addPoint = () => { const pts = [...D().profile].sort((a, b) => a.t - b.t); let gi = 0, gap = 0; for (let i = 0; i < pts.length - 1; i++) if (pts[i + 1].t - pts[i].t > gap) { gap = pts[i + 1].t - pts[i].t; gi = i; } const t = (pts[gi].t + pts[gi + 1].t) / 2; const np = { r: profileR(D(), t), t }; D().profile.push(np); D().profile.sort((a, b) => a.t - b.t); sel = D().profile.indexOf(np); dChange(); draw(); };
     const removePoint = () => { if (D().profile.length <= 2) return; D().profile.splice(sel, 1); sel = Math.max(0, sel - 1); dChange(); draw(); };
+    segB.onclick = () => { const p = D().profile[sel]; if (!p) return; if (p.k === 'line') delete p.k; else p.k = 'line'; dChange(); draw(); };
     requestAnimationFrame(draw);
     return { el, draw, addPoint, removePoint };
   }

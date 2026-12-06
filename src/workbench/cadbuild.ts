@@ -151,7 +151,7 @@ function revolved(d: Design, tol = DEFAULT_TOL, paintCuts = false): CadSolid[] {
     const th = a + twistAt(d, z), r = parts.radius(z, th, parts.rel(z, th));
     return [r * Math.cos(th), r * Math.sin(th), z];
   };
-  const kinks = d.smoothing < 0.9 ? d.profile.map((p) => p.t * H).filter((z) => z > 0.02 * H && z < 0.98 * H).sort((x, y) => x - y) : [];
+  const kinks = d.smoothing < 0.9 || d.profile.some((p) => p.k) ? d.profile.map((p) => p.t * H).filter((z) => z > 0.02 * H && z < 0.98 * H).sort((x, y) => x - y) : [];
   const cuts = paintCuts ? stepCuts(d) : null;   // STEP only: the walls are cut at band heights and stripe edges so each face takes one colour
   const addZ = (zs: number[], lo: number) => (cuts ? [...zs, ...cuts.z.filter((z) => z > lo + 0.05 && z < H - 0.05 && zs.every((k) => Math.abs(k - z) > 0.05))].sort((x, y) => x - y) : zs);
   const zo = addZ([0, ...kinks, H], 0), zi = addZ([floor, ...kinks.filter((z) => z > floor + 1), H], floor);

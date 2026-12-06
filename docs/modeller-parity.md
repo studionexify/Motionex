@@ -27,22 +27,23 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 
 | Spec item | State | Gap |
 |---|---|---|
-| Profile editor: pen points, curve / straight per point | Partial | pen points + global smoothing; no per-segment straight / curve, no freehand Draw, no push brush |
+| Profile editor: pen points, curve / straight per segment | Have | phase 2: `ProfilePoint.k`; All curve / All straight reset it. Freehand Draw + push brush still missing |
 | Point r · h fields, + point, remove, reset, expand | Partial | check expand |
 | Shift multi-select move / tilt | Missing | |
-| Side outlines: vase 18, pendant 21, table 9 | Partial | 20 outlines total across families; spec names missing: Hydria, Pelike, Talha, Moringa, Trunk, Ribbed, Wave profile, Onion, Lantern, Tholos, Gourd, Steps, Totem, Tripod, Block, Cushion foot, Trapezoid foot, … |
+| Side outlines: vase 18, pendant 21, table 9 | Partial | phase 2: vase 20, pendant 22 (own silhouettes for the spec's names). Still missing: Open sphere, Ball, Round dome as separate presets, and the table-lamp base set (Totem, Tripod, Block, Cushion foot, Trapezoid foot: phase 4) |
 | Smoothing 0–1 (0.8) | Have | |
 | Top view: Round, Faceted, Square, Petal, Star, Fluted, Flower, Teeth | Have | `SECTIONS` |
-| Top view: Drop, Drawn (draw / pen / SVG) | Missing | |
+| Top view: Drop | Have | phase 2, rounded tip so CAD builds it |
+| Top view: Drawn (draw / pen / SVG) | Missing | |
 | Sides 3–60, lobe depth 0.05–0.5 | Have | |
 | Height 30–300, Max Ø 30–260 | Have | floor lamp 1000 comes with that family |
-| Wall as loops × line (1–6) | Missing | wall is mm (`d.wall`); add loops mode tied to line width |
+| Wall as loops × line (1–6) | Have | phase 2: 'Wall lines' row writes `wall = n × line width` |
 | Open bottom | Have | |
-| Closed top (vases) | Missing | |
+| Closed top (vases) | Deferred | real cap: touches mesh, CAD, slicer and overhang; separate change |
 | Narrow at top −0.6…0.6 | Have | |
 | Twist 0–360, shape Even / S / Back and forth | Have | `twistShape` linear / s / wave |
-| Widen bore at bottom 0–80 | Missing | |
-| Tilt wall −0.5…0.6 | Missing | |
+| Widen bore at bottom 0–80 | Deferred | lamp-base socket feature: phase 4 |
+| Tilt wall −0.5…0.6 | Deferred | spec gives only a range, not what it does |
 | Floor thickness | Have | `floorThickness` (0.6 mm … 30 % of height) |
 | Wall profile along the height | Have | beyond spec |
 | Lamp length + Calculate (modular) | Missing | with Modular |

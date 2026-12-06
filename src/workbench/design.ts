@@ -3,7 +3,7 @@
 // mesh, the estimate and the slicer all read, so what you see is what gets printed.
 
 export type Family = 'vase' | 'pendant' | 'shade' | 'bowl' | 'coaster' | 'keychain';
-export type SectionKind = 'round' | 'faceted' | 'square' | 'petal' | 'star' | 'fluted' | 'flower' | 'teeth';
+export type SectionKind = 'round' | 'faceted' | 'square' | 'petal' | 'star' | 'fluted' | 'flower' | 'teeth' | 'drop';
 export type BaseRelief = 'smooth' | 'ribbed' | 'grooves' | 'fins' | 'rings' | 'wavy' | 'guilloche' | 'vwaves' | 'bubbles' | 'bumps' | 'pyramid' | 'diamond' | 'hammered' | 'sand';
 /** A built-in relief, a pattern id from reliefs.ts, or 'image' (imported picture / SVG / DXF / text). */
 export type ReliefKind = BaseRelief | (string & {});
@@ -31,7 +31,8 @@ import { standEstimate } from './stand';
 import type { PaintSet } from './paint';
 export type TwistShape = 'linear' | 's' | 'wave';
 
-export interface ProfilePoint { r: number; t: number } // r: 0..1 of max radius, t: 0..1 of height
+/** r: 0..1 of max radius, t: 0..1 of height. k = 'line': the segment from this point up to the next one is straight (unset: curved by `smoothing`). */
+export interface ProfilePoint { r: number; t: number; k?: 'line' }
 export interface Design {
   name: string;
   family: Family;
@@ -68,14 +69,15 @@ export interface Design {
 const TAU = Math.PI * 2;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const frac = (v: number) => v - Math.floor(v);
-const P = (pairs: [number, number][]): ProfilePoint[] => pairs.map(([r, t]) => ({ r, t }));
+/** [r, t] points; a third entry 1 makes the segment above that point straight. */
+const P = (pairs: ([number, number] | [number, number, 1])[]): ProfilePoint[] => pairs.map(([r, t, k]) => (k ? { r, t, k: 'line' as const } : { r, t }));
 
 /** Side silhouettes (r, t). Picking one rewrites the profile and suggests a size and section. */
 export const OUTLINES: { id: string; name: string; families: Family[]; pts: ProfilePoint[]; h?: number; d?: number; section?: SectionKind }[] = [
   { id: 'vase', name: 'Vase', families: ['vase'], pts: P([[0.62, 0], [0.92, 0.3], [1, 0.55], [0.72, 0.85], [0.78, 1]]) },
   { id: 'bulb', name: 'Bulb', families: ['vase', 'pendant'], pts: P([[0.55, 0], [0.95, 0.3], [1, 0.5], [0.7, 0.82], [0.35, 1]]) },
   { id: 'cylinder', name: 'Cylinder', families: ['vase', 'shade'], pts: P([[1, 0], [1, 0.5], [1, 1]]), section: 'round' },
-  { id: 'hourglass', name: 'Hourglass', families: ['vase', 'shade'], pts: P([[1, 0], [0.62, 0.5], [1, 1]]) },
+  { id: 'hourglass', name: 'Hourglass', families: ['vase', 'shade', 'pendant'], pts: P([[1, 0], [0.62, 0.5], [1, 1]]) },
   { id: 'barrel', name: 'Barrel', families: ['vase', 'shade'], pts: P([[0.8, 0], [1, 0.5], [0.8, 1]]) },
   { id: 'drop', name: 'Drop', families: ['vase', 'pendant'], pts: P([[0.6, 0], [1, 0.25], [0.8, 0.65], [0.22, 1]]) },
   { id: 'cone', name: 'Cone', families: ['vase', 'shade', 'pendant'], pts: P([[1, 0], [0.62, 0.5], [0.25, 1]]) },
@@ -84,11 +86,33 @@ export const OUTLINES: { id: string; name: string; families: Family[]; pts: Prof
   { id: 'egg', name: 'Egg', families: ['vase', 'pendant'], pts: P([[0.45, 0], [0.92, 0.25], [1, 0.5], [0.85, 0.78], [0.5, 1]]) },
   { id: 'pebble', name: 'Standing pebble', families: ['vase'], pts: P([[0.7, 0], [1, 0.25], [0.95, 0.65], [0.62, 1]]) },
   { id: 'lobed', name: 'Two lobes', families: ['vase', 'shade'], pts: P([[0.75, 0], [1, 0.25], [0.72, 0.5], [1, 0.75], [0.7, 1]]) },
+  // vases (silhouettes after classical jar forms)
+  { id: 'moringa', name: 'Moringa', families: ['vase'], pts: P([[0.45, 0], [0.9, 0.1], [1, 0.22], [0.7, 0.42], [0.22, 0.62], [0.18, 0.85], [0.34, 1]]) },
+  { id: 'pelike', name: 'Pelike', families: ['vase'], pts: P([[0.55, 0], [0.85, 0.2], [1, 0.42], [0.82, 0.62], [0.42, 0.78], [0.4, 0.88], [0.6, 1]]) },
+  { id: 'hydria', name: 'Hydria', families: ['vase'], pts: P([[0.5, 0], [0.82, 0.25], [1, 0.55], [0.78, 0.74], [0.4, 0.84], [0.42, 0.95], [0.55, 1]]) },
+  { id: 'talha', name: 'Talha', families: ['vase'], pts: P([[0.4, 0], [0.85, 0.2], [1, 0.45], [0.9, 0.7], [0.55, 0.9], [0.5, 1]]) },
+  { id: 'ribbed', name: 'Ribbed profile', families: ['vase'], pts: P([[0.7, 0, 1], [1, 0.2, 1], [0.72, 0.4, 1], [1, 0.6, 1], [0.72, 0.8, 1], [1, 1]]) },
+  { id: 'waveprofile', name: 'Wave profile', families: ['vase'], pts: P([[0.8, 0], [1, 0.18], [0.7, 0.38], [1, 0.58], [0.7, 0.78], [0.9, 1]]) },
+  { id: 'trunk', name: 'Trunk vase', families: ['vase'], pts: P([[0.75, 0], [1, 0.12], [0.88, 0.55], [0.74, 1]]) },
+  // pendants (wide open rim at t = 0, the narrow end at the top holds the holder)
+  { id: 'onion', name: 'Onion', families: ['pendant'], pts: P([[0.3, 0], [0.8, 0.15], [1, 0.4], [0.8, 0.72], [0.3, 0.95], [0.18, 1]]), h: 190, d: 220 },
+  { id: 'lantern', name: 'Lantern', families: ['pendant'], pts: P([[0.6, 0, 1], [1, 0.2, 1], [1, 0.75, 1], [0.55, 0.92, 1], [0.3, 1]]), h: 210, d: 200 },
+  { id: 'pdrum', name: 'Drum', families: ['pendant'], pts: P([[1, 0], [1, 0.88, 1], [0.4, 1]]), h: 150, d: 240 },
+  { id: 'tholos', name: 'Tholos', families: ['pendant'], pts: P([[1, 0], [1, 0.45], [0.85, 0.7], [0.5, 0.9], [0.28, 1]]), h: 190, d: 230 },
+  { id: 'sphere', name: 'Sphere', families: ['pendant'], pts: P([[0.35, 0], [0.85, 0.17], [1, 0.5], [0.85, 0.83], [0.3, 1]]), h: 220, d: 220 },
+  { id: 'bellies', name: 'Bellies', families: ['pendant'], pts: P([[0.6, 0], [1, 0.25], [0.7, 0.5], [0.95, 0.75], [0.3, 1]]), h: 230, d: 200 },
+  { id: 'shdrum', name: 'Shouldered drum', families: ['pendant'], pts: P([[0.85, 0], [1, 0.1], [1, 0.6], [0.7, 0.85], [0.35, 1]]), h: 170, d: 240 },
+  { id: 'skirted', name: 'Skirted drum', families: ['pendant'], pts: P([[1, 0, 1], [0.82, 0.12, 1], [0.82, 0.75, 1], [0.4, 1]]), h: 180, d: 240 },
+  { id: 'cutsphere', name: 'Cut sphere', families: ['pendant'], pts: P([[0.7, 0], [0.97, 0.2], [1, 0.45], [0.8, 0.78], [0.4, 1]]), h: 180, d: 240 },
+  { id: 'steps', name: 'Steps', families: ['pendant'], pts: P([[1, 0, 1], [1, 0.3, 1], [0.74, 0.33, 1], [0.74, 0.62, 1], [0.48, 0.65, 1], [0.48, 1]]), h: 200, d: 220 },
+  { id: 'gourd', name: 'Gourd', families: ['pendant'], pts: P([[0.5, 0], [0.9, 0.15], [0.7, 0.45], [1, 0.7], [0.4, 0.95], [0.25, 1]]), h: 240, d: 220 },
+  { id: 'neckdrum', name: 'Necked drum', families: ['pendant'], pts: P([[1, 0], [1, 0.72, 1], [0.55, 0.82, 1], [0.5, 1]]), h: 220, d: 240 },
+  { id: 'neckdrop', name: 'Necked drop', families: ['pendant'], pts: P([[0.55, 0], [1, 0.22], [0.78, 0.62], [0.3, 0.8], [0.26, 1]]), h: 250, d: 200 },
   { id: 'dome', name: 'Deep dome', families: ['pendant'], pts: P([[1, 0], [0.98, 0.35], [0.82, 0.7], [0.45, 0.93], [0.2, 1]]), h: 160, d: 220 },
   { id: 'bell', name: 'Bell jar', families: ['pendant', 'shade'], pts: P([[1, 0], [0.88, 0.15], [0.7, 0.45], [0.62, 0.8], [0.4, 1]]), h: 190, d: 200 },
   { id: 'halfsphere', name: 'Half sphere', families: ['pendant', 'bowl'], pts: P([[1, 0], [0.94, 0.35], [0.75, 0.68], [0.4, 0.93], [0.2, 1]]), h: 110, d: 220 },
   { id: 'drum', name: 'Soft drum', families: ['shade'], pts: P([[0.92, 0], [1, 0.2], [1, 0.8], [0.92, 1]]), h: 180, d: 220 },
-  { id: 'taper', name: 'Tapered drum', families: ['shade'], pts: P([[1, 0], [0.86, 0.5], [0.72, 1]]), h: 200, d: 230 },
+  { id: 'taper', name: 'Tapered drum', families: ['shade', 'pendant'], pts: P([[1, 0], [0.86, 0.5], [0.72, 1]]), h: 200, d: 230 },
   { id: 'waist', name: 'High waist', families: ['shade', 'vase'], pts: P([[0.9, 0], [1, 0.3], [0.7, 0.72], [0.85, 1]]) },
   { id: 'bowl', name: 'Bowl', families: ['bowl'], pts: P([[0.55, 0], [0.85, 0.35], [1, 1]]), h: 70, d: 180 },
   { id: 'tray', name: 'Low tray', families: ['bowl'], pts: P([[0.86, 0], [0.97, 0.4], [1, 1]]), h: 40, d: 160 },
@@ -105,7 +129,7 @@ export const FAMILIES: { id: Family; name: string; h: number; d: number; outline
 
 export const SECTIONS: { id: SectionKind; name: string }[] = [
   { id: 'round', name: 'Round' }, { id: 'faceted', name: 'Faceted' }, { id: 'square', name: 'Square' }, { id: 'petal', name: 'Petal' },
-  { id: 'star', name: 'Star' }, { id: 'fluted', name: 'Fluted' }, { id: 'flower', name: 'Flower' }, { id: 'teeth', name: 'Teeth' },
+  { id: 'star', name: 'Star' }, { id: 'fluted', name: 'Fluted' }, { id: 'flower', name: 'Flower' }, { id: 'teeth', name: 'Teeth' }, { id: 'drop', name: 'Drop' },
 ];
 
 export const RELIEFS: { id: ReliefKind; name: string; group: string; count: number; depth: number }[] = [
@@ -152,6 +176,7 @@ export function profileR(d: Design, t: number, pts = sortedProfile(d)): number {
   const p1 = pts[i], p2 = pts[i + 1], p0 = pts[i - 1] ?? p1, p3 = pts[i + 2] ?? p2;
   const span = p2.t - p1.t || 1e-6, u = (t - p1.t) / span;
   const lin = p1.r + (p2.r - p1.r) * u;
+  if (p1.k === 'line') return Math.max(0.02, lin);
   // Catmull-Rom with slopes scaled to this span
   const m1 = ((p2.r - p0.r) / ((p2.t - p0.t) || 1e-6)) * span, m2 = ((p3.r - p1.r) / ((p3.t - p1.t) || 1e-6)) * span;
   const u2 = u * u, u3 = u2 * u;
@@ -175,6 +200,8 @@ export function sectionMul(d: Pick<Design, 'sides' | 'depth' | 'section'>, th: n
       return 1 - k * (1 - g);
     }
     case 'teeth': return 1 - k * frac((n * th) / TAU);
+    // teardrop with its point at θ = 0; the tip is rounded (a true cusp has no CAD surface) and the radius runs exactly 1 … 1 - k
+    case 'drop': { const g = Math.sqrt(0.5 + 0.5 * Math.cos(th)); const s = 0.12, tip = Math.sqrt(g * g + s * s) - s; return 1 - k + k * tip / (Math.sqrt(1 + s * s) - s); }
   }
 }
 
@@ -193,7 +220,7 @@ let rowKey = NaN, rowTab: Float64Array = new Float64Array(0);
 function cellRows(d: Design, t: number, n: number): number {
   // cheap numeric fingerprint of everything the table depends on (this runs for every relief sample)
   let key = d.height * 1.000003 + d.maxDiameter * 7.13 + d.narrowTop * 131.7 + d.smoothing * 977.1 + n * 3.7 + d.profile.length * 11.9;
-  for (let i = 0; i < d.profile.length; i++) key += d.profile[i].r * (13.37 + i * 5.1) + d.profile[i].t * (71.3 + i * 3.3);
+  for (let i = 0; i < d.profile.length; i++) key += d.profile[i].r * (13.37 + i * 5.1) + d.profile[i].t * (71.3 + i * 3.3) + (d.profile[i].k ? 1.7 + i * 0.37 : 0);
   const N = 1024;
   if (key !== rowKey) {
     rowKey = key; rowTab = new Float64Array(N + 1);
