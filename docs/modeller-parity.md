@@ -80,17 +80,19 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 | Spec item | State | Gap |
 |---|---|---|
 | Socket E27 / E14 holder, bore | Have | `fitting.ts` holders from the Lumonex catalogue |
-| LED kit seat, LED tube Ø | Missing | |
-| Cord type, cord slot + lock, exit trim | Partial | cord hole only |
-| Fit: Collar / Bayonet / Thread / Press-fit, pins, shoulder, clearance | Missing | stand sits under shade; no printed joint. `src/engine/interlock.ts` may help |
+| LED kit seat, LED tube Ø | Have | phase 4: seat kind `led`, tube Ø + clearance, round so mesh, CAD and slicer reuse `seatOf` |
+| Cord type, cord slot + lock, exit trim | Partial | cord hole and M10 grip exist; slot + lock + trim are asymmetric: needs a decision (see below) |
+| Fit: Collar / Bayonet / Thread / Press-fit, pins, shoulder, clearance | Partial | shade-on-stand has a 3 mm spigot (`STAND_SPIGOT`). `interlock.ts` is multi-material layer interlock, not a joint: no reuse. Bayonet and thread are asymmetric |
 | Bayonet test piece | Missing | |
 | Feet / tripod styles | Have | `stand.ts` (14 stand types, beyond spec) |
-| Pendant top bore with E27 / E14 shortcuts | Partial | seat on pendant; check shortcuts |
+| Pendant top bore with E27 / E14 shortcuts | Have | Lamp holder select + `Fitting.hole` override |
 | Ceiling rose | Missing | |
 | Inner pot / self-watering | Missing | |
 | Diffuser | Missing | |
 | Cage lattice deform | Missing | |
 | Maker's mark (SVG) under base | Missing | |
+
+Phase 4 audit (2026-12-06): round seat items ride `seatOf` everywhere; asymmetric ones (cord slot, bayonet lugs, thread, rose screw holes) break the revolved assumption in slicer and exact CAD, and separate printed parts (diffuser, rose, pot, test piece) need `d.part`-style plumbing. Widen bore is covered for seats by `Fitting.hole`; a bottom bore on vases is not.
 
 ## 6. Appearance
 

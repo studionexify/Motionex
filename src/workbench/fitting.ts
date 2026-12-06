@@ -9,7 +9,7 @@ import { makeInner, makeSurface, type Design, type Family } from './design';
 /** How the lamp holder is held: 'ring' = the holder's threaded skirt goes through the plate and its shade
  *  ring clamps it; 'grip' = an M10×1 threaded nipple / cord grip through a small hole, the holder screws
  *  onto it; 'cord' = a plain hole for the cable, the holder hangs on a knot or strain relief. */
-export type SeatKind = 'none' | 'ring' | 'grip' | 'cord';
+export type SeatKind = 'none' | 'ring' | 'grip' | 'cord' | 'led';
 export type StandKind = 'none' | 'tripod' | 'four' | 'five' | 'straight' | 'tapered' | 'square' | 'blade' | 'sabre' | 'cabriole' | 'twisted' | 'bun' | 'drum' | 'cone' | 'hourglass';
 
 export interface Fitting {
@@ -18,6 +18,8 @@ export interface Fitting {
   holder: string;
   /** Bulb (catalogue id): shown in the view and checked against the wall. */
   bulb: string;
+  /** LED kit seat: tube or puck diameter in mm. */
+  ledTube?: number;
   /** Hole diameter override in mm (0 = from the holder and the seat type). */
   hole: number;
   /** Fit clearance added to the holder's nominal diameter (mm). */
@@ -55,6 +57,7 @@ export const SEATS: { id: SeatKind; name: string; hint: string }[] = [
   { id: 'none', name: 'None', hint: 'Plain shade, no lamp holder seat.' },
   { id: 'ring', name: 'Shade ring', hint: 'The holder’s threaded skirt passes through the hole and its shade ring clamps the plate. Needs a holder with a threaded skirt and ring.' },
   { id: 'grip', name: 'Cord grip (M10)', hint: 'Ø10.5 hole for an M10×1 threaded nipple or cord grip; the holder screws onto it.' },
+  { id: 'led', name: 'LED kit', hint: 'Round seat for an LED tube or puck: set its diameter. No bulb is drawn or checked.' },
   { id: 'cord', name: 'Cord hole', hint: 'Plain hole for the cable; the holder hangs below on a strain relief.' },
 ];
 
@@ -85,6 +88,7 @@ export function holeDia(f: Fitting): number {
   if (f.hole > 0) return f.hole;
   if (f.seat === 'ring') return holderById(f.holder).ringHole + f.clearance;
   if (f.seat === 'grip') return NIPPLE + f.clearance;
+  if (f.seat === 'led') return (f.ledTube ?? 12) + f.clearance;
   return CORD + f.clearance;
 }
 
@@ -139,7 +143,7 @@ export interface BulbPlace { holder: Holder; bulb: Bulb; /** Design z of the soc
 /** Where the bulb sits (design coordinates of the shade), or null without a seat. */
 export function bulbPlace(d: Design): BulbPlace | null {
   if (!isLamp(d)) return null;
-  const f = fittingOf(d); if (f.seat === 'none') return null;
+  const f = fittingOf(d); if (f.seat === 'none' || f.seat === 'led') return null;   // an LED kit has no bulb to place
   const holder = holderById(f.holder), bulb = bulbById(f.bulb), cap = bulb.profile[1]?.[1] ?? 0;
   const s = seatOf(d);
   // ring: the socket mouth stands `above` the plate; nipple / cord: the whole holder is on the bulb side

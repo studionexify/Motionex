@@ -857,7 +857,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     const kids: (HTMLElement | null)[] = [];
     if (onStand) kids.push(row('Show', seg<'piece' | 'stand'>([['piece', 'Shade'], ['stand', 'Stand']], () => (isStandPart(d) ? 'stand' : 'piece'), showPart), isStandPart(d) ? 'Shown as it prints: deck down, feet up. Slice and export now make the stand.' : 'The shade and its stand are two prints.'));
     kids.push(row(pendant ? 'Hangs by' : 'Holder mount', select<SeatKind>(SEATS.map((x) => [x.id, x.name]), () => f.seat, (v) => { F().seat = v; F().hole = 0; fitOpening(d); }, redo), SEATS.find((x) => x.id === f.seat)?.hint));
-    if (f.seat !== 'none') {
+    if (f.seat === 'led') kids.push(row('LED tube Ø', num(() => f.ledTube ?? 12, (v) => { F().ledTube = v; fitOpening(d); }, 5, 60, 0.5, 'mm', dChange)), row('Fit clearance', num(() => f.clearance, (v) => { F().clearance = v; }, 0, 1, 0.05, 'mm', dChange)), row('Seat thickness', num(() => f.thickness, (v) => { F().thickness = v; }, 1.2, 6, 0.2, 'mm', dChange)));
+    else if (f.seat !== 'none') {
       kids.push(
         row('Lamp holder', select(SEAT_HOLDERS.map((x) => [x.id, x.name] as [string, string]), () => f.holder, (v) => { const ff = F(); ff.holder = v; ff.hole = 0; if (!holderById(v).bulbs.includes(ff.bulb)) ff.bulb = holderById(v).bulbs[0]; fitOpening(d); }, redo)),
         row('Bulb', select(bulbsFor(f.holder).map((b) => [b.id, b.name] as [string, string]), () => f.bulb, (v) => { F().bulb = v; }, redo)),

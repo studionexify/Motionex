@@ -15,3 +15,15 @@ describe('mesh-only reliefs', () => {
       for (let i = 0; i < 400; i++) { const y = p.fn(Math.random() * 6, Math.random() * 6, 3); expect(y, p.id).toBeGreaterThanOrEqual(-1e-9); expect(y, p.id).toBeLessThanOrEqual(1 + 1e-9); }
   });
 });
+
+import { fittingOf, fittingWarnings, holeDia, fitOpening, seatOf } from '../../src/workbench/fitting';
+import { buildMesh } from '../../src/workbench/meshbuild';
+describe('LED kit seat', () => {
+  it('sizes the hole from the tube and builds', () => {
+    const d = defaultDesign('pendant'); d.fitting = { ...fittingOf(d), seat: 'led', ledTube: 20 }; fitOpening(d);
+    expect(holeDia(fittingOf(d))).toBeCloseTo(20.3);
+    expect(seatOf(d)?.holeR).toBeCloseTo(10.15);
+    expect(() => fittingWarnings(d)).not.toThrow();
+    expect(buildMesh(d, 'quick').position.length).toBeGreaterThan(0);
+  });
+});
