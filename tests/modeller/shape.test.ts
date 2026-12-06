@@ -1,6 +1,7 @@
 // New shapes go through the exact CAD: the STEP re-reads as a solid whose volume matches the mesh (straight segments and the Drop section).
 import { describe, expect, it } from 'vitest';
 import { defaultDesign, OUTLINES } from '../../src/workbench/design';
+import { fitOpening } from '../../src/workbench/fitting';
 import { exportSolids } from '../../src/workbench/meshbuild';
 import { cadSolids } from '../../src/workbench/cadbuild';
 import { writeStep } from '../../src/io/step';
@@ -23,6 +24,9 @@ const near = async (d: ReturnType<typeof defaultDesign>) => { const mesh = expor
 describe('new shapes build as exact CAD', () => {
   for (const id of ['ribbed', 'lantern', 'steps']) {
     it(`${id}: straight segments`, async () => { const o = OUTLINES.find((x) => x.id === id)!, d = defaultDesign('vase'); d.profile = structuredClone(o.pts); if (o.h) d.height = o.h; if (o.d) d.maxDiameter = o.d; await near(d); }, 180_000);
+  }
+  for (const id of ['onion', 'steps', 'pdrum']) {
+    it(`pendant ${id}: with its holder seat`, async () => { const o = OUTLINES.find((x) => x.id === id)!, d = defaultDesign('pendant'); d.outline = id; d.profile = structuredClone(o.pts); d.height = o.h!; d.maxDiameter = o.d!; fitOpening(d); await near(d); }, 180_000);
   }
   it('Drop top view', async () => { const d = defaultDesign('vase'); d.section = 'drop'; d.depth = 0.3; await near(d); }, 180_000);
 });

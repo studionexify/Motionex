@@ -26,7 +26,7 @@ import { coasterEstimate, defaultCoaster, type CoasterSet } from './coaster';
 import { defaultKeychain, keychainSize, type KeychainSpec } from './keychain';
 import { bevelH, geoSd, mapGeo, patternGeo, type Geo } from './patterngeo';
 import { PATTERNS, patternById, sampleMapCubic, sampleMapVector, setEdge, setMinLine, type HeightMap } from './reliefs';
-import { defaultFitting, fitOpening, seatOf, type Fitting } from './fitting';
+import { defaultFitting, fitOpening, requiredFlip, seatOf, type Fitting } from './fitting';
 import { standEstimate } from './stand';
 import type { PaintSet } from './paint';
 export type TwistShape = 'linear' | 's' | 'wave';
@@ -97,16 +97,16 @@ export const OUTLINES: { id: string; name: string; families: Family[]; pts: Prof
   // pendants (wide open rim at t = 0, the narrow end at the top holds the holder)
   { id: 'onion', name: 'Onion', families: ['pendant'], pts: P([[0.3, 0], [0.8, 0.15], [1, 0.4], [0.8, 0.72], [0.3, 0.95], [0.18, 1]]), h: 190, d: 220 },
   { id: 'lantern', name: 'Lantern', families: ['pendant'], pts: P([[0.6, 0, 1], [1, 0.2, 1], [1, 0.75, 1], [0.55, 0.92, 1], [0.3, 1]]), h: 210, d: 200 },
-  { id: 'pdrum', name: 'Drum', families: ['pendant'], pts: P([[1, 0], [1, 0.88, 1], [0.4, 1]]), h: 150, d: 240 },
+  { id: 'pdrum', name: 'Drum', families: ['pendant'], pts: P([[1, 0], [1, 0.62], [0.9, 0.76], [0.62, 0.9], [0.4, 1]]), h: 170, d: 240 },
   { id: 'tholos', name: 'Tholos', families: ['pendant'], pts: P([[1, 0], [1, 0.45], [0.85, 0.7], [0.5, 0.9], [0.28, 1]]), h: 190, d: 230 },
-  { id: 'sphere', name: 'Sphere', families: ['pendant'], pts: P([[0.35, 0], [0.85, 0.17], [1, 0.5], [0.85, 0.83], [0.3, 1]]), h: 220, d: 220 },
+  { id: 'sphere', name: 'Sphere', families: ['pendant'], pts: P([[0.35, 0], [0.85, 0.17], [1, 0.5], [0.88, 0.78], [0.35, 1]]), h: 220, d: 220 },
   { id: 'bellies', name: 'Bellies', families: ['pendant'], pts: P([[0.6, 0], [1, 0.25], [0.7, 0.5], [0.95, 0.75], [0.3, 1]]), h: 230, d: 200 },
-  { id: 'shdrum', name: 'Shouldered drum', families: ['pendant'], pts: P([[0.85, 0], [1, 0.1], [1, 0.6], [0.7, 0.85], [0.35, 1]]), h: 170, d: 240 },
+  { id: 'shdrum', name: 'Shouldered drum', families: ['pendant'], pts: P([[0.85, 0], [1, 0.1], [1, 0.55], [0.72, 0.82], [0.35, 1]]), h: 190, d: 240 },
   { id: 'skirted', name: 'Skirted drum', families: ['pendant'], pts: P([[1, 0, 1], [0.82, 0.12, 1], [0.82, 0.75, 1], [0.4, 1]]), h: 180, d: 240 },
   { id: 'cutsphere', name: 'Cut sphere', families: ['pendant'], pts: P([[0.7, 0], [0.97, 0.2], [1, 0.45], [0.8, 0.78], [0.4, 1]]), h: 180, d: 240 },
-  { id: 'steps', name: 'Steps', families: ['pendant'], pts: P([[1, 0, 1], [1, 0.3, 1], [0.74, 0.33, 1], [0.74, 0.62, 1], [0.48, 0.65, 1], [0.48, 1]]), h: 200, d: 220 },
+  { id: 'steps', name: 'Steps', families: ['pendant'], pts: P([[1, 0, 1], [1, 0.3, 1], [0.74, 0.45, 1], [0.74, 0.62, 1], [0.48, 0.77, 1], [0.48, 1]]), h: 200, d: 220 },
   { id: 'gourd', name: 'Gourd', families: ['pendant'], pts: P([[0.5, 0], [0.9, 0.15], [0.7, 0.45], [1, 0.7], [0.4, 0.95], [0.25, 1]]), h: 240, d: 220 },
-  { id: 'neckdrum', name: 'Necked drum', families: ['pendant'], pts: P([[1, 0], [1, 0.72, 1], [0.55, 0.82, 1], [0.5, 1]]), h: 220, d: 240 },
+  { id: 'neckdrum', name: 'Necked drum', families: ['pendant'], pts: P([[1, 0], [1, 0.66, 1], [0.55, 0.86, 1], [0.5, 1]]), h: 220, d: 240 },
   { id: 'neckdrop', name: 'Necked drop', families: ['pendant'], pts: P([[0.55, 0], [1, 0.22], [0.78, 0.62], [0.3, 0.8], [0.26, 1]]), h: 250, d: 200 },
   { id: 'dome', name: 'Deep dome', families: ['pendant'], pts: P([[1, 0], [0.98, 0.35], [0.82, 0.7], [0.45, 0.93], [0.2, 1]]), h: 160, d: 220 },
   { id: 'bell', name: 'Bell jar', families: ['pendant', 'shade'], pts: P([[1, 0], [0.88, 0.15], [0.7, 0.45], [0.62, 0.8], [0.4, 1]]), h: 190, d: 200 },
@@ -392,12 +392,12 @@ export function estimate(d: Design, lineWidth = 0.5, layer = 0.24, speed = 40) {
   return { maxDiameter: maxR * 2, seconds: pathLen / speed + seatVol / (lineWidth * layer) / speed, grams, meters, warnings };
 }
 
-/** Worst outward overhang of the profile in degrees from vertical. */
+/** Worst overhang of the profile in degrees from vertical, in the way the piece prints: a wall that widens as the print rises. A pendant prints upside down (seat on the bed), so there it is the wall that narrows towards the top. */
 export function overhang(d: Design): number {
-  let worst = 0; const Rm = d.maxDiameter / 2;
+  let worst = 0; const Rm = d.maxDiameter / 2, sign = requiredFlip(d) ? -1 : 1;
   for (let i = 1; i <= 100; i++) {
     const t0 = (i - 1) / 100, t1 = i / 100;
-    const dr = (profileR(d, t1) * (1 - d.narrowTop * t1) - profileR(d, t0) * (1 - d.narrowTop * t0)) * Rm, dz = d.height / 100;
+    const dr = sign * (profileR(d, t1) * (1 - d.narrowTop * t1) - profileR(d, t0) * (1 - d.narrowTop * t0)) * Rm, dz = d.height / 100;
     worst = Math.max(worst, (Math.atan2(dr, dz) * 180) / Math.PI);
   }
   return worst;
