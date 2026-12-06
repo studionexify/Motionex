@@ -13,7 +13,7 @@ export const warpableCad = (rl: Design['relief']) => warpable(rl) || (rl.kind !=
 /** A reason when this design's relief is not offered in CAD, else null. */
 export function relieflistAllowed(d: Design): string | null {
   if (d.family === 'coaster') return null;
-  if (!offers(d.family, d.relief.kind)) return `${d.relief.kind} relief is not available as exact CAD on this part`;
+  if (d.relief.kind !== 'image' && !VASE_RELIEFS.includes(d.relief.kind)) return `${d.relief.kind} relief is mesh only on this part`;
   if (d.relief.kind !== 'smooth' && (d.relief.side ?? 'outside') !== 'outside') return 'ribs on the inside are not available as light exact CAD';
   return null;
 }
@@ -23,7 +23,7 @@ export function offers(family: string, id: string): boolean {
   if (id === 'image') return true;   // an imported SVG, DXF or text (kept as exact outlines)
   if (family === 'coaster' || family === 'keychain') return !NO_CAD_PATTERNS.has(id) && (COASTER_PATTERNS ? COASTER_PATTERNS.has(id) : true);
   if (family === 'bowl' && id === 'rings') return false;
-  return VASE_RELIEFS.includes(id);
+  return !NO_CAD_PATTERNS.has(id);   // vase family: every relief is offered; those outside VASE_RELIEFS export as mesh only (relieflistAllowed)
 }
 /** Put a design back inside what the CAD model can do (an old saved design may use a relief that was removed). */
 export function sanitizeDesign(d: Design): void {

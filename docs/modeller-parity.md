@@ -53,25 +53,26 @@ Where "Have" depends on Modeller's `M` gates in `studio.ts`, that is noted.
 | Spec item | State | Gap |
 |---|---|---|
 | Height band start / end / transition | Have | `relief.start/end/transition` |
+| Mesh-only reliefs | Have | phase 3: vase family offers every relief; outside `VASE_RELIEFS` it exports mesh formats only, STEP off with a note |
 | Per-variant default count / depth | Partial | defaults exist in mm; spec gives depth as fraction 0–0.35 → map to mm |
 | Vertical: Ribbed, Grooves, Fins | Have | |
-| Vertical: Grid, Bark | Missing | |
-| Rings with profile (wave / half-round / step / V) + rhythm | Partial | rings only, no profile / rhythm |
-| Wave rings, Serpentine ribs, Rings × ribs | Missing | |
+| Vertical: Grid, Bark | Have | library `waffle`, `bark` |
+| Rings with profile (wave / half-round / step / V) + rhythm | Partial | phase 3: half-round, stepped, V as own reliefs (Sculpted forms); no rhythm control |
+| Wave rings, Serpentine ribs, Rings × ribs | Have | phase 3: `wavering`, `ringsribs`; library `serpent` |
 | Waves: Wavy, Guilloche, Vertical waves | Have | |
 | Bubbles, Bumps | Have | |
-| Lobes, Alternating bulges | Missing | |
-| Cushion, Puffed | Missing | |
+| Lobes, Alternating bulges | Have | phase 3, mesh only |
+| Cushion, Puffed | Have | phase 3, mesh only |
 | Pyramid | Have | |
-| Triangle, Lattice, Cubes | Partial | library has triangles, waffle, … check mapping |
+| Triangle, Lattice, Cubes | Have | library `triangles`, `geolattice`, `cubes` |
 | Hexagon, Voronoi | Have | `hexcells`, `voronoi` |
-| Gyroid, Sunflower, Pine cone | Missing | |
-| Origami, Crumpled, Chiseled, Low poly | Partial | `triangles` facets only |
+| Gyroid, Sunflower, Pine cone | Have | library `gyroid`, `pinecone`; phase 3 `seedhead` (spiral lattice, slow to build: 15 s export) |
+| Origami, Crumpled, Chiseled, Low poly | Have | phase 3, mesh only |
 | Hammered, Sand | Have | |
-| Openwork (through holes): Stepped checker, Basket, Open diamonds | Missing | coasters have `through`; vase walls do not |
+| Openwork (through holes): Stepped checker, Basket, Open diamonds | Deferred | needs through-holes in vase walls (mesh, slicer, overhang); separate change |
 | Add texture (image) | Have | `kind: 'image'` (Modeller allows SVG / DXF only) |
 | Smooth inner wall | Have | `relief.side` |
-| Thin fillets (direction, count, depth) over any relief | Missing | second relief layer |
+| Thin fillets (direction, count, depth) over any relief | Deferred | second relief layer; touches `cellRows` key and CAD gate |
 | Pattern library (70+ cultural patterns) | Have | beyond spec |
 
 ## 5. Parts tab (lamps)

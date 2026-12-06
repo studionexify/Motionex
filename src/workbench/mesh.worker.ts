@@ -22,7 +22,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; kind: 'view' | 'stl' | 'fi
     if (kind === 'file' && e.data.strict && !flat) {
       if (!K) throw new Error('The CAD kernel is not ready, so nothing was exported. Wait for it to start and export again.');
       const why = isRevolved(design) ? relieflistAllowed(design) : cadUnsupported(K, design);
-      if (why) throw new Error(`Not exported, because it cannot be built as exact CAD: ${why}`);
+      if (why && (isCadFormat(e.data.format ?? 'stl') || !isRevolved(design))) throw new Error(`Not exported, because it cannot be built as exact CAD: ${why}. Choose a mesh format (STL, 3MF, OBJ…) instead.`);
     }
     if (kind === 'init') { K = await loadKernel(e.data.wasm!); (self as any).postMessage({ id, ok: true, kind: 'init' }); return; }
     if (kind === 'cad') {

@@ -9,7 +9,7 @@ import { ALL_RELIEFS, sectionMul, defaultDesign, estimate, makeSurface, FAMILIES
 import { heightBytes, type HeightMap } from './reliefs';
 import { fileToKeyVec, fileToMap, fileToVector, keyVecToMap, textToKeyVec, textToMap, textToVector } from './relief-import';
 import { keychainCadReason } from '../cad/keychainCad';
-import { offers, sanitizeDesign, EXACT_PATTERNS } from '../cad/allowed';
+import { offers, sanitizeDesign, EXACT_PATTERNS, relieflistAllowed, VASE_RELIEFS } from '../cad/allowed';
 import { patternGeo } from './patterngeo';
 import { caseHeight, COASTER_SHAPES } from './coaster';
 import { KEY_SHAPES, KEY_SHAPE_CATS, keyShape, shapeOutline } from './keyshapes';
@@ -963,7 +963,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
           chips.append(h('div', { class: 'mxs-cat' }, g));
           const grid = h('div', { class: 'mxs-chips mxs-chips-3' });
           for (const r of list.filter((x) => x.group === g)) {
-            const b = h('button', { class: `mxs-chip mxs-rchip${rl.kind === r.id ? ' on' : ''}`, title: `${r.name} · ${r.group}` }, reliefIcon(r.id), h('span', {}, r.name));
+            const b = h('button', { class: `mxs-chip mxs-rchip${rl.kind === r.id ? ' on' : ''}`, title: `${r.name} · ${r.group}${M && !VASE_RELIEFS.includes(r.id) && D().family !== 'coaster' && D().family !== 'keychain' ? ' · mesh only (no STEP)' : ''}` }, reliefIcon(r.id), h('span', {}, r.name));
             b.onclick = () => { const o = D().relief; D().relief = { ...o, kind: r.id, count: r.count, depth: r.depth, rot: undefined, swirl: undefined, spiral: undefined, aspect: undefined, slant: undefined, rowShift: undefined, sharp: undefined, invert: undefined }; sanitizeDesign(D()); dChange(); renderPanel(); };
             grid.append(b);
           }
@@ -1183,12 +1183,15 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
   }
   function renderExport() {
     const d = D(), coaster = d.family === 'coaster' && !!d.coaster, painted = paintActive(d);
+    const meshOnly = M ? relieflistAllowed(d) : null;   // this relief has no exact CAD: STEP is off
+    if (meshOnly && isCadFormat(S.fmt)) S.fmt = 'stl';
     exportDlg.innerHTML = '';
     const fmts = h('div', { class: 'mxs-dlg-fmts' });
     for (const kind of ['cad', 'mesh'] as const) {
       const chips = h('div', { class: 'mxs-chips mxs-chips-3' });
       for (const f of FORMATS.filter((x) => x.kind === kind && x.id !== 'stl-ascii' && (x.id !== '3mf' || painted))) {
         const b = h('button', { class: `mxs-chip${S.fmt === f.id ? ' on' : ''}`, 'aria-pressed': String(S.fmt === f.id) }, h('span', {}, f.label));
+        if (meshOnly && kind === 'cad') { (b as HTMLButtonElement).disabled = true; b.title = meshOnly; }
         b.onclick = () => { S.fmt = f.id; persist(); renderExport(); exportB.focus(); }; chips.append(b);
       }
       fmts.append(h('div', { class: 'mxs-dlg-h' }, kind === 'cad' ? 'CAD' : 'Mesh'), chips);
@@ -1206,6 +1209,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
       h('div', { class: 'mxs-dlg-top' }, h('b', {}, 'Export'), close),
       fmts,
       parts ? h('div', { class: 'mxs-row' }, h('label', {}, 'Include'), parts) : null,
+      meshOnly ? h('p', { class: 'mxs-amber mxs-dlg-w' }, `Mesh only: ${meshOnly}. STEP is off for this relief.`) : null,
       detail ? h('div', { class: 'mxs-row' }, h('label', {}, 'Detail'), detail) : null,
       detail ? h('p', { class: 'mxs-muted mxs-dlg-w' }, detailHint) : null,
       painted && isCadFormat(S.fmt) ? h('p', { class: `mxs-hint mxs-dlg-w${stepPaint(d)!.skipped ? ' mxs-amber' : ''}` }, stepPaint(d)!.skipped ? `STEP keeps whole parts, faces, CAD faces, and (vase family) height bands and stripes. ${stepPaint(d)!.skipped} other region${stepPaint(d)!.skipped > 1 ? 's' : ''} (brush, fill, relief, or bands and stripes on coasters) cut across faces: they stay in 3MF, FBX, GLB, DAE, OBJ and PLY.` : 'The colours are kept on the faces and parts of the STEP file.') : null,

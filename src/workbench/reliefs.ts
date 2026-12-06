@@ -271,6 +271,23 @@ export const PATTERNS: Pattern[] = [
     ['beats', 'Beat waves', 6, 1.2, (u, v) => 0.5 + 0.25 * (Math.cos(TAU * u) + Math.cos(TAU * (u * Math.cos(0.45) + v * Math.sin(0.45)) * 1.15)), true],
     ['lissajous', 'Lissajous lattice', 8, 1.2, (u, v) => 0.5 + 0.5 * Math.sin(TAU * u) * Math.cos(TAU * v) * Math.cos(TAU * (u + v)), true],
   ]),
+  ...P('Sculpted forms', [
+    // mesh-only in Modeller: smooth or faceted forms with no exact CAD build
+    ['lobes', 'Lobes', 10, 2.5, (u) => Math.pow(Math.sin(Math.PI * fr(u)), 0.7)],
+    ['altbulge', 'Alternating bulges', 8, 2.5, (u, v) => Math.sin(Math.PI * fr(u)) * Math.sin(Math.PI * fr(v + 0.5 * (Math.floor(u) % 2)))],
+    ['cushion', 'Cushion', 12, 2, (u, v) => Math.pow(Math.sin(Math.PI * fr(u)) * Math.sin(Math.PI * fr(v)), 0.5)],
+    ['puffed', 'Puffed', 10, 2.5, (u, v) => { const [x, y] = local(u, v); return Math.pow(cl(1 - (x ** 4 + y ** 4) / 0.45 ** 4), 0.5); }],
+    ['ringsribs', 'Rings and ribs', 14, 1.5, (u, v) => sm(0.25, 0.75, tri(u)) * (0.4 + 0.6 * sm(0.2, 0.8, tri(v)))],
+    ['wavering', 'Wave rings', 16, 1.5, (u, v) => 0.5 + 0.5 * Math.sin(TAU * (v + 0.15 * Math.sin(TAU * u)))],
+    ['ringround', 'Rings, half-round', 20, 1.5, (_u, v) => Math.sqrt(Math.max(0, 1 - (2 * fr(v) - 1) ** 2))],
+    ['ringstep', 'Rings, stepped', 20, 1.5, (_u, v) => Math.floor(fr(v) * 3) / 2],
+    ['ringv', 'Rings, V-groove', 20, 1.5, (_u, v) => Math.abs(2 * fr(v) - 1)],
+    ['seedhead', 'Spiral seed head', 6, 1.5, (u, v) => cl(0.5 + 0.5 * Math.cos(TAU * (u * 3 + v * 5)) * Math.cos(TAU * (u * 5 - v * 3)) * 1.4)],
+    ['origami', 'Origami folds', 8, 2, (u, v) => 0.5 * (tri(u + v) + tri(u - v))],
+    ['crumpled', 'Crumpled', 8, 2, (u, v, s) => cl(Math.abs(fbm(u * 2, v * 2, s) - 0.5) * 3), true],
+    ['chiseled', 'Chiseled', 8, 2, (u, v, s) => { const q = voro(u, v, s); return cl(q.id * 0.7 + 0.3 * (1 - q.d1)); }, true],
+    ['lowpoly', 'Low poly', 12, 2, (u, v, s) => { const x = u + v * 0.5, a = Math.floor(x), b = Math.floor(v); return hash2(a, b, s + ((x - a) + (v - b) > 1 ? 1 : 0)); }, true],
+  ]),
 ];
 
 const BY_ID = new Map(PATTERNS.map((p) => [p.id, p]));
