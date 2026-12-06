@@ -11,6 +11,8 @@ import { fittingOf, holeDia, isStandPart, maxOuter, minInner, seatLand, STAND_SP
 import { nozzleLimits, PRINTERS, type GenResult, type Seg, type SliceSettings } from './generator';
 
 type Pt = [number, number];
+/** Press-fit: the spigot is this much larger than the shade's bore (mm, radius). */
+const PRESS_FIT = 0.1;
 const TAU = Math.PI * 2;
 const rad = (deg: number) => (deg * Math.PI) / 180;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -84,14 +86,15 @@ export function buildStand(d: Design): StandModel | null {
   const warnings: string[] = [];
   const hs = STAND_SPIGOT;
   // the spigot goes inside the shade; the 45° cone above it centres the shade's bottom edge
-  const Rs = Math.max(12, Math.min(minInner(d, 0), minInner(d, hs / 2), minInner(d, hs)) - 0.3);
-  const step = clamp(d.wall + 1.5, 2.5, 6), Rf = Rs + step, zc1 = hs + step, deck0 = zc1 + 2;
+  const Rs = Math.max(12, Math.min(minInner(d, 0), minInner(d, hs / 2), minInner(d, hs)) - (f.joint === 'press' ? -PRESS_FIT : 0.3));
+  const step = clamp(d.wall + 1.5, 2.5, 6), shoulder = clamp(f.shoulder ?? 45, 20, 70), Rf = Rs + step, zc1 = hs + step / Math.tan(rad(shoulder)), deck0 = zc1 + 2;
   const build = f.build ?? 'standard', light = build === 'light', heavy = build === 'heavy';
   // heavy + ballast: the deck grows `ballastDepth` mm deeper to hold a sealed pocket for steel shot or sand
   const ballast = heavy && !!f.ballast, bd = ballast ? clamp(f.ballastDepth ?? BALLAST_DEPTH.def, BALLAST_DEPTH.min, BALLAST_DEPTH.max) : 0;
   const clear = clamp(f.standHeight, 20, 400), H = deck0 + bd + clear, L = H - zc1;
   const size = clamp(f.legSize * (light ? 0.85 : heavy ? 1.35 : 1), 5, 54), N = Math.round(clamp(f.legs || type.legs, 3, 12)), splay = clamp(f.splay, 0, 35);
   const prims: Prim[] = [];
+  if (shoulder > 45) warnings.push(`A ${shoulder}° shoulder is a near-flat shelf under the shade: it prints with support (45° or less needs none).`);
 
   const seat = f.seat !== 'none', holeR = seat ? holeDia(f) / 2 : 0, hubR = holeR + seatLand(f) + 2;
   const deck = deck0 + bd;

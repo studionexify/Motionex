@@ -18,6 +18,10 @@ export interface Fitting {
   holder: string;
   /** Bulb (catalogue id): shown in the view and checked against the wall. */
   bulb: string;
+  /** How a table shade sits on its stand: 'collar' (spigot with clearance) or 'press' (spigot 0.1 mm over the bore: pushed in). */
+  joint?: 'collar' | 'press';
+  /** Slope of the seat cone from vertical, degrees (20–70). 45° or less prints without support; steeper is a shelf that needs it. */
+  shoulder?: number;
   /** LED kit seat: tube or puck diameter in mm. */
   ledTube?: number;
   /** Hole diameter override in mm (0 = from the holder and the seat type). */

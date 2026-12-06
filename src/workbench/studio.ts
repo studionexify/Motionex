@@ -884,6 +884,8 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
             const hint = r.querySelector('.mxs-rhint') as HTMLElement; hint.textContent = info();
             return r;
           })() : null,
+          row('Joint', seg<'collar' | 'press'>([['collar', 'Collar'], ['press', 'Press-fit']], () => f.joint ?? 'collar', (v) => { F().joint = v; dChange(); renderPanel(); }), (f.joint ?? 'collar') === 'press' ? 'The spigot is 0.1 mm bigger than the shade’s bore: push the shade on.' : 'The spigot sits 0.3 mm inside the shade’s bore.'),
+          row('Shoulder angle', num(() => f.shoulder ?? 45, (v) => { F().shoulder = v; }, 20, 70, 1, '°', dChange), 'Slope of the seat cone from vertical. 45° or less needs no support.'),
           row('Clear height', num(() => f.standHeight, (v) => { F().standHeight = v; }, 30, 250, 1, 'mm', dChange), 'Room under the deck for the holder and cable.'),
           row(ped ? 'Feet' : 'Legs', num(() => f.legs, (v) => { F().legs = v; }, 3, 8, 1, '', dChange)),
           f.stand !== 'drum' && f.stand !== 'hourglass' ? row('Lean', num(() => f.splay, (v) => { F().splay = v; }, 0, 30, 1, '°', dChange)) : null,
