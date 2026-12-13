@@ -22,6 +22,7 @@
     "bridge": "npm run build:bridge && node dist-bridge/motionex-bridge.cjs",
     "build:modeller": "vite build -c vite.modeller.config.ts && node scripts/inline-modeller.mjs",
     "dev:modeller": "vite -c vite.modeller.config.ts",
+    "sync:nexop": "node scripts/sync-nexop.mjs",
     "build:modeller:pwa": "npm run build:modeller && node scripts/build-modeller-pwa.mjs"
   },
   "build": {
