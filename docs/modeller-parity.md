@@ -1,6 +1,7 @@
 # Modeller parity plan (reference spec: studio spec, 2026-12-05)
 
 Goal: bring Modeller's existing families up to the reference spec, in Modeller's own design and wording.
+Decided 2026-12-13: Modeller keeps only Vase, Bowl & tray, Coasters and Keychains. Pendant and Table shade are removed from its family list (the lamp code stays for Studio), so the lamp rows below (Parts tab, connector on the lamp, stands) are parked.
 Decided 2026-12-05: extend existing families (no separate section); add G-code and Slicer steps to Modeller.
 
 Legend: **Have** = present in the code · **Partial** = present with gaps · **Missing** = to build.

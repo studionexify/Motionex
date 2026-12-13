@@ -129,7 +129,7 @@ const WAVES: [WaveShape, string][] = [['sine', 'Smooth'], ['rounded', 'Rounded']
 export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => void {
   const host = opts.host, canDownload = opts.download !== false, M = opts.mode === 'modeller';
   /** Keychains are a Modeller piece only. */
-  const FAMS = M ? FAMILIES : FAMILIES.filter((f) => f.id !== 'keychain');
+  const FAMS = M ? FAMILIES.filter((f) => f.id !== 'pendant' && f.id !== 'shade') : FAMILIES.filter((f) => f.id !== 'keychain');   // Modeller: vase, bowl & tray, coasters, keychains only
   const KEY = M ? 'modeller.state.v1' : KEY_STUDIO, LIB = M ? 'modeller.library.v1' : LIB_STUDIO;
   const saved = ls.get<Partial<State>>(KEY, {});
   const S: State = {
@@ -139,6 +139,7 @@ export function mountStudio(root: HTMLElement, opts: StudioOptions = {}): () => 
     physics: { ...physicsFor(saved.slice?.printer ?? DEFAULT_SLICE.printer), ...saved.physics }, pathStyle: saved.pathStyle ?? 'ribbons', colorBy: saved.colorBy ?? 'feature', libOpen: saved.libOpen ?? {},
   };
   S.activeRule = S.rules[0]?.id ?? null;
+  if (M && !FAMS.some((f) => f.id === S.design.family)) { S.design = defaultDesign('vase'); S.zones = []; }   // a piece saved as a lamp opens as a vase
   if (M) sanitizeDesign(S.design);
   if (M && !S.printer) S.printer = { kind: 'profile', id: PRINTERS.some((p) => p.id === S.slice.printer) ? S.slice.printer : PRINTERS[0].id, nozzle: 0.4 };   // Modeller has no printer gate: start on a known machine   // a saved design may use a relief that is no longer offered
   // pieces saved before lamp fittings existed: give pendants and table shades their holder seat
